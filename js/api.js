@@ -79,6 +79,9 @@ export function dateInputToInstant(value, bound) {
   return date.toISOString();
 }
 
+export const SYMBOL_PATTERN = /^[A-Z0-9]{5,20}$/;
+export const STRATEGY_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
 export function filterParams(filters = {}) {
   const params = {};
   const entries = [
@@ -96,6 +99,88 @@ export function filterParams(filters = {}) {
     params[key] = text;
   }
   return params;
+}
+
+export function normalizeSymbolInput(value) {
+  return String(value ?? "")
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, "");
+}
+
+export function isCompleteSymbol(value) {
+  return SYMBOL_PATTERN.test(normalizeSymbolInput(value));
+}
+
+/** A API só compara estratégia por igualdade. Prefixo válido no formato não conta. */
+export function canonicalStrategy(value, knownStrategies = []) {
+  const text = String(value ?? "").trim();
+  if (!text || !STRATEGY_PATTERN.test(text)) return "";
+  const found = knownStrategies.find((name) => String(name).trim().toLowerCase() === text.toLowerCase());
+  return found ? String(found).trim() : "";
+}
+
+function acceptedMode(value) {
+  const mode = String(value ?? "").trim();
+  if (mode === "dry_run" || mode === "testnet" || mode === "live") return mode;
+  return "all";
+}
+
+function acceptedMarket(value) {
+  const market = String(value ?? "").trim().toLowerCase();
+  if (market === "spot" || market === "futures") return market;
+  return "";
+}
+
+/**
+ * Separa o que pode ir na query do que fica só na tela.
+ * Par parcial e estratégia que não é um nome já visto não entram na API.
+ */
+export function splitDashboardFilters(filters = {}, knownStrategies = []) {
+  const api = {
+    mode: acceptedMode(filters.mode),
+    market: acceptedMarket(filters.market),
+    symbol: "",
+    strategy: "",
+    from: filters.from || "",
+    to: filters.to || "",
+  };
+  const display = { ...api, symbol: "", strategy: "" };
+  let localOnly = false;
+
+  const symbol = normalizeSymbolInput(filters.symbol);
+  if (symbol) {
+    display.symbol = symbol;
+    if (isCompleteSymbol(symbol)) api.symbol = symbol;
+    else localOnly = true;
+  }
+
+  const strategy = String(filters.strategy ?? "").trim();
+  if (strategy) {
+    display.strategy = strategy;
+    const canonical = canonicalStrategy(strategy, knownStrategies);
+    if (canonical) api.strategy = canonical;
+    else localOnly = true;
+  }
+
+  return { api, display, localOnly };
+}
+
+export function apiFilterKey(filters = {}) {
+  const params = filterParams(filters);
+  return JSON.stringify(
+    Object.keys(params)
+      .sort()
+      .map((key) => [key, params[key]]),
+  );
+}
+
+export function applyLocalFilters(result, filters = {}) {
+  return {
+    ...result,
+    orders: (result?.orders || []).filter((record) => matchesFilters(record, filters)),
+    trades: (result?.trades || []).filter((record) => matchesFilters(record, filters)),
+  };
 }
 
 export function buildEndpointUrl(baseUrl, endpointPath, filters = {}) {
@@ -407,7 +492,12 @@ export function sortByNewest(records) {
   });
 }
 
-function httpError(status, url) {
+function httpError(status, url, detail) {
+  if (status === 400) {
+    const friendly =
+      "A API não aceitou o filtro. O par precisa estar completo, como BTCUSDT, o mercado só pode ser spot ou futuros, e a estratégia tem de ser um nome conhecido.";
+    return new ApiError(detail ? `${friendly} (${detail})` : friendly, { status, url });
+  }
   if (status === 404) {
     return new ApiError(
       "A API não encontrou esse caminho (404). Confira a URL base, sem o sufixo /api/v1.",
@@ -423,6 +513,16 @@ function httpError(status, url) {
   return new ApiError(`A API respondeu com erro ${status}.`, { status, url });
 }
 
+async function errorDetail(response) {
+  try {
+    const payload = await response.json();
+    if (typeof payload?.error === "string" && payload.error.trim()) return payload.error.trim();
+  } catch {
+    return "";
+  }
+  return "";
+}
+
 async function fetchJson(url, fetchImpl, signal) {
   try {
     const response = await fetchImpl(url, {
@@ -434,7 +534,8 @@ async function fetchJson(url, fetchImpl, signal) {
     });
 
     if (!response.ok) {
-      return { ok: false, error: httpError(response.status, String(url)) };
+      const detail = await errorDetail(response);
+      return { ok: false, error: httpError(response.status, String(url), detail) };
     }
 
     try {
@@ -508,15 +609,17 @@ function finishList(outcome, filters, normalize) {
 export async function fetchDashboard(baseUrl, filters = {}, options = {}) {
   const fetchImpl = options.fetchImpl ?? fetch;
   const signal = options.signal;
-  const modes = modesForTotals(filters);
-  const ordersUrl = buildEndpointUrl(baseUrl, ENDPOINTS.orders, filters);
-  const tradesUrl = buildEndpointUrl(baseUrl, ENDPOINTS.trades, filters);
+  const split = splitDashboardFilters(filters, options.knownStrategies ?? []);
+  const query = split.api;
+  const modes = modesForTotals(query);
+  const ordersUrl = buildEndpointUrl(baseUrl, ENDPOINTS.orders, query);
+  const tradesUrl = buildEndpointUrl(baseUrl, ENDPOINTS.trades, query);
 
   const [ordersOutcome, tradesOutcome, ...summaryOutcomes] = await Promise.all([
     fetchJson(ordersUrl, fetchImpl, signal),
     fetchJson(tradesUrl, fetchImpl, signal),
     ...modes.map(async (mode) => {
-      const url = buildEndpointUrl(baseUrl, ENDPOINTS.summary, { ...filters, mode });
+      const url = buildEndpointUrl(baseUrl, ENDPOINTS.summary, { ...query, mode });
       const outcome = await fetchJson(url, fetchImpl, signal);
       return { mode, outcome };
     }),
@@ -543,9 +646,12 @@ export async function fetchDashboard(baseUrl, filters = {}, options = {}) {
   return {
     example,
     modes,
-    orders: finishList(ordersOutcome, filters, normalizeOrder),
-    trades: finishList(tradesOutcome, filters, normalizeTrade),
+    orders: finishList(ordersOutcome, query, normalizeOrder),
+    trades: finishList(tradesOutcome, query, normalizeTrade),
     summaries,
+    localOnly: split.localOnly,
+    apiFilters: query,
+    display: split.display,
     errors: {
       orders: ordersOutcome.ok ? null : ordersOutcome.error,
       trades: tradesOutcome.ok ? null : tradesOutcome.error,

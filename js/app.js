@@ -1,6 +1,7 @@
 import {
   ApiError,
   REPORT_MODES,
+  applyLocalFilters,
   dateInputToInstant,
   deriveSummary,
   emptySummary,
@@ -8,9 +9,12 @@ import {
   matchesFilters,
   modesForTotals,
   normalizeOrder,
+  normalizeSymbolInput,
   normalizeSummary,
   normalizeTrade,
   sortByNewest,
+  splitDashboardFilters,
+  apiFilterKey,
   summaryHasNumbers,
 } from "./api.js";
 import {
@@ -48,8 +52,8 @@ const els = {
   de: document.querySelector("#filtro-de"),
   ate: document.querySelector("#filtro-ate"),
   listaPares: document.querySelector("#lista-pares"),
-  listaMercados: document.querySelector("#lista-mercados"),
   listaEstrategias: document.querySelector("#lista-estrategias"),
+  notaFiltroLocal: document.querySelector("#nota-filtro-local"),
   bannerExemplo: document.querySelector("#banner-exemplo"),
   avisoParcial: document.querySelector("#aviso-parcial"),
   totais: document.querySelector("#totais"),
@@ -78,6 +82,11 @@ const state = {
   localExample: false,
   loading: false,
   updatedAt: null,
+  knownStrategies: new Set(),
+  knownSymbols: new Set(),
+  cache: null,
+  cacheKey: "",
+  inflightKey: "",
 };
 
 let requestSeq = 0;
@@ -98,11 +107,12 @@ function boot() {
     event.preventDefault();
     refresh();
   });
-  els.formFiltros.addEventListener("input", () => {
-    clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(() => {
-      if (state.example || state.apiBaseUrl) refresh();
-    }, 300);
+  els.formFiltros.addEventListener("input", (event) => {
+    if (event.target === els.par) writeSymbolField();
+    scheduleRefresh();
+  });
+  els.formFiltros.addEventListener("change", (event) => {
+    if (event.target === els.mercado) refresh();
   });
   for (const button of els.modos) {
     button.addEventListener("click", () => setMode(button.dataset.mode));
@@ -164,6 +174,8 @@ function onSaveUrl(event) {
   state.urlOrigin = "browser";
   state.localExample = false;
   state.example = false;
+  state.cache = null;
+  state.cacheKey = "";
   const saved = writeStorage(raw);
   renderSource();
   if (!saved) {
@@ -175,6 +187,8 @@ function onSaveUrl(event) {
 function forgetUrl() {
   writeStorage("");
   state.localExample = false;
+  state.cache = null;
+  state.cacheKey = "";
   const configured = String(window.DASHBOARD_CONFIG?.apiBaseUrl ?? "").trim();
   if (configured) {
     state.apiBaseUrl = configured;
@@ -223,19 +237,74 @@ function setTab(tab) {
   els.tabTrades.tabIndex = orders ? -1 : 0;
 }
 
-function currentFilters() {
+function writeSymbolField() {
+  const next = normalizeSymbolInput(els.par.value);
+  if (els.par.value === next) return;
+  const pos = els.par.selectionStart;
+  els.par.value = next;
+  if (pos != null) els.par.setSelectionRange(pos, pos);
+}
+
+function scheduleRefresh() {
+  clearTimeout(debounceTimer);
+  debounceTimer = setTimeout(() => {
+    if (state.localExample || state.apiBaseUrl) refresh();
+  }, 300);
+}
+
+function readUiFilters() {
   return {
     mode: state.mode,
     market: els.mercado.value.trim(),
-    symbol: els.par.value.trim(),
+    symbol: normalizeSymbolInput(els.par.value),
     strategy: els.estrategia.value.trim(),
     from: dateInputToInstant(els.de.value, "start"),
     to: dateInputToInstant(els.ate.value, "end"),
   };
 }
 
+function currentSplit() {
+  return splitDashboardFilters(readUiFilters(), [...state.knownStrategies]);
+}
+
+function present(result, split) {
+  const view = applyLocalFilters(result, split.display);
+  view.localOnly = Boolean(split.localOnly) && !result.example;
+  view.localNote = view.localOnly ? localNote(split) : "";
+  return view;
+}
+
+function localNote(split) {
+  const symbol = Boolean(split.display?.symbol && !split.api?.symbol);
+  const strategy = Boolean(split.display?.strategy && !split.api?.strategy);
+  if (symbol && strategy) {
+    return "O par e a estratégia ainda não foram para a API. A lista foi filtrada nesta tela. Os totais continuam os da API, sem esse recorte.";
+  }
+  if (symbol) {
+    return "O par ainda está incompleto e não foi para a API. A lista foi filtrada nesta tela. Os totais continuam os da API, sem esse recorte.";
+  }
+  if (strategy) {
+    return "Essa estratégia não é um nome já visto, então não foi para a API. A lista foi filtrada nesta tela. Os totais continuam os da API, sem esse recorte.";
+  }
+  return "";
+}
+
+function rememberNames(orders, trades) {
+  for (const record of [...orders, ...trades]) {
+    if (record.symbol) state.knownSymbols.add(record.symbol);
+    if (record.strategy) state.knownStrategies.add(record.strategy);
+  }
+  fillSuggestions();
+}
+
 function refresh() {
   clearTimeout(debounceTimer);
+  const filters = readUiFilters();
+  if (filters.from && filters.to && filters.from > filters.to) {
+    els.avisoParcial.hidden = false;
+    els.avisoParcial.textContent = "A data inicial é depois da final. Ajuste o período; a API não foi consultada.";
+    return;
+  }
   if (state.localExample) {
     showExample();
     return;
@@ -244,6 +313,13 @@ function refresh() {
     showWaiting();
     return;
   }
+  const split = currentSplit();
+  const key = apiFilterKey(split.api);
+  if (state.cache && state.cacheKey === key) {
+    renderDashboard(present(state.cache, split));
+    return;
+  }
+  if (state.inflightKey === key) return;
   loadFromApi();
 }
 
@@ -261,16 +337,26 @@ async function loadFromApi() {
   }
   setLoading(true);
   clearUrlError();
+  const split = currentSplit();
+  state.inflightKey = apiFilterKey(split.api);
   try {
-    const result = await fetchDashboard(state.apiBaseUrl, currentFilters(), {
+    const result = await fetchDashboard(state.apiBaseUrl, readUiFilters(), {
       signal: controller.signal,
+      knownStrategies: [...state.knownStrategies],
     });
     if (seq !== requestSeq) return;
+    rememberNames(result.orders, result.trades);
+    state.cache = result;
+    state.cacheKey = apiFilterKey(result.apiFilters);
     state.example = result.example;
     state.showingExample = result.example;
     state.updatedAt = new Date();
     renderSource();
-    renderDashboard(result);
+    renderDashboard(present(result, currentSplit()));
+    const follow = currentSplit();
+    if (apiFilterKey(follow.api) !== state.cacheKey && seq === requestSeq) {
+      await loadFromApi();
+    }
   } catch (error) {
     if (error?.name === "AbortError" || seq !== requestSeq) return;
     const message =
@@ -278,7 +364,10 @@ async function loadFromApi() {
     showUrlError(message);
     renderFailure(message);
   } finally {
-    if (seq === requestSeq) setLoading(false);
+    if (seq === requestSeq) {
+      state.inflightKey = "";
+      setLoading(false);
+    }
   }
 }
 
@@ -288,7 +377,7 @@ async function showExample() {
   try {
     const sample = await import("./sample-data.js");
     state.localExample = true;
-    const filters = currentFilters();
+    const filters = readUiFilters();
     const modes = modesForTotals(filters);
     const orders = sortByNewest(
       sample.sampleOrders().map(normalizeOrder).filter(Boolean).filter((record) => matchesFilters(record, filters)),
@@ -310,6 +399,7 @@ async function showExample() {
         ? normalizeSummary(sample.sampleSummary(mode))
         : deriveSummary(trades.filter((trade) => trade.mode === mode));
     }
+    rememberNames(orders, trades);
     if (seq !== requestSeq) return;
     state.example = true;
     state.showingExample = true;
@@ -379,12 +469,20 @@ function showWaiting() {
     ),
   );
   updateExampleButton();
-  fillSuggestions([], []);
+  fillSuggestions();
+  if (els.notaFiltroLocal) {
+    els.notaFiltroLocal.hidden = true;
+    els.notaFiltroLocal.textContent = "";
+  }
 }
 
 function renderFailure(message) {
   els.bannerExemplo.hidden = true;
   els.avisoParcial.hidden = true;
+  if (els.notaFiltroLocal) {
+    els.notaFiltroLocal.hidden = true;
+    els.notaFiltroLocal.textContent = "";
+  }
   renderEmptyTotals();
   els.notaTotais.textContent = "";
   els.listaOrdens.replaceChildren();
@@ -406,6 +504,10 @@ function renderDashboard(result) {
   const loadedSomething = !result.errors.orders || !result.errors.trades || anySummary;
 
   els.bannerExemplo.hidden = !result.example;
+  if (els.notaFiltroLocal) {
+    els.notaFiltroLocal.hidden = !result.localNote;
+    els.notaFiltroLocal.textContent = result.localNote || "";
+  }
   updateExampleButton();
 
   if (!loadedSomething) {
@@ -422,7 +524,7 @@ function renderDashboard(result) {
   renderList(els.listaTrades, result.trades, "trade", result.errors.trades);
   els.contagemOrdens.textContent = result.errors.orders ? "" : ` (${formatCount(result.orders.length)})`;
   els.contagemTrades.textContent = result.errors.trades ? "" : ` (${formatCount(result.trades.length)})`;
-  fillSuggestions(result.orders, result.trades);
+  rememberNames(result.orders, result.trades);
 
   const anyList = result.orders.length + result.trades.length > 0 || failed.length === 0;
   els.estado.hidden = anyList;
@@ -667,11 +769,9 @@ function statusClass(status) {
   return "pill";
 }
 
-function fillSuggestions(orders, trades) {
-  const records = [...orders, ...trades];
-  fillDataList(els.listaPares, unique(records.map((record) => record.symbol)));
-  fillDataList(els.listaMercados, unique(records.map((record) => record.market)));
-  fillDataList(els.listaEstrategias, unique(records.map((record) => record.strategy)));
+function fillSuggestions() {
+  fillDataList(els.listaPares, unique([...state.knownSymbols]));
+  fillDataList(els.listaEstrategias, unique([...state.knownStrategies]));
 }
 
 function unique(values) {

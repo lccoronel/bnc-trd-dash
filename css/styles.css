@@ -113,7 +113,7 @@ label, .filter-block > span {
   font-weight: 600;
 }
 
-input {
+input, select {
   width: 100%;
   min-width: 0;
   max-width: 100%;

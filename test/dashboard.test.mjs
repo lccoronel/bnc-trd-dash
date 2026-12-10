@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 
 import {
   ApiError,
+  applyLocalFilters,
   buildEndpointUrl,
   dateInputToInstant,
   deriveSummary,
@@ -11,6 +12,7 @@ import {
   normalizeBaseUrl,
   normalizeOrder,
   normalizeTrade,
+  splitDashboardFilters,
   summaryForMode,
 } from "../js/api.js";
 import { formatQuoteMagnitude, formatWinRate } from "../js/format.js";
@@ -203,15 +205,87 @@ describe("url e formato", () => {
     assert.equal(formatWinRate(null), null);
   });
 
-  it("não grava token nem URL de API no site", () => {
-    const files = ["js/config.js", "js/api.js", "js/app.js", "index.html"];
+  it("não grava token no site e usa a API publicada como padrão", () => {
     const config = readFileSync(new URL("../js/config.js", import.meta.url), "utf8");
-    assert.match(config, /apiBaseUrl:\s*""/);
-    for (const file of files) {
+    assert.match(config, /apiBaseUrl:\s*"https:\/\/bnc-trd-api\.vercel\.app"/);
+    for (const file of ["js/config.js", "js/api.js", "js/app.js", "index.html"]) {
       const source = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
       assert.doesNotMatch(source, /BOT_REPORT_TOKEN|Authorization|Bearer [A-Za-z0-9]/);
-      assert.doesNotMatch(source, /vercel\.app/);
     }
+  });
+});
+
+describe("filtros aceitos pela API", () => {
+  it("não coloca par parcial nem estratégia desconhecida na query", () => {
+    const split = splitDashboardFilters(
+      { mode: "paper", market: "SPOT", symbol: "btc", strategy: "ma", from: "", to: "" },
+      ["ma_crossover", "rsi", "breakout"],
+    );
+    assert.equal(split.localOnly, true);
+    assert.equal(split.api.symbol, "");
+    assert.equal(split.api.strategy, "");
+    assert.equal(split.api.market, "spot");
+    assert.equal(split.api.mode, "all");
+    assert.equal(split.display.symbol, "BTC");
+
+    const ready = splitDashboardFilters(
+      { mode: "live", market: "futures", symbol: "btcusdt", strategy: "MA_CROSSOVER" },
+      ["ma_crossover"],
+    );
+    assert.equal(ready.localOnly, false);
+    assert.equal(ready.api.symbol, "BTCUSDT");
+    assert.equal(ready.api.strategy, "ma_crossover");
+    assert.equal(ready.api.mode, "live");
+    assert.equal(ready.api.market, "futures");
+  });
+
+  it("pede à API só o par completo e filtra o resto na lista já carregada", async () => {
+    const calls = [];
+    const fetchImpl = async (url) => {
+      calls.push(String(url));
+      const href = String(url);
+      if (href.includes("/orders")) {
+        return json({
+          orders: [
+            { type: "order", event_id: "a", mode: "live", market: "spot", symbol: "BTCUSDT", strategy: "ma_crossover", role: "entry" },
+            { type: "order", event_id: "b", mode: "live", market: "spot", symbol: "ETHUSDT", strategy: "rsi", role: "entry" },
+          ],
+        });
+      }
+      if (href.includes("/trades")) return json({ trades: [] });
+      return json({ gains_quote: "8", losses_quote: "0", net_quote: "8", closed_trades: 1, win_rate: 1 });
+    };
+
+    const result = await fetchDashboard(
+      "https://bnc-trd-api.vercel.app",
+      { mode: "live", symbol: "btc", strategy: "ma" },
+      { fetchImpl, knownStrategies: ["ma_crossover", "rsi", "breakout"] },
+    );
+    const ordersUrl = calls.find((href) => href.includes("/orders"));
+    assert.equal(new URL(ordersUrl).searchParams.get("symbol"), null);
+    assert.equal(new URL(ordersUrl).searchParams.get("strategy"), null);
+    assert.equal(new URL(ordersUrl).searchParams.get("mode"), "live");
+    assert.equal(result.localOnly, true);
+    assert.equal(result.orders.length, 2);
+
+    const view = applyLocalFilters(result, result.display);
+    assert.deepEqual(
+      view.orders.map((order) => order.symbol),
+      ["BTCUSDT"],
+    );
+    assert.equal(result.summaries.live.gainsQuote, 8);
+  });
+
+  it("traduz 400 da API para uma mensagem clara", async () => {
+    const fetchImpl = async () => ({
+      ok: false,
+      status: 400,
+      json: async () => ({ error: "Filtro symbol inválido." }),
+    });
+    const result = await fetchDashboard("https://bnc-trd-api.vercel.app", { symbol: "BTCUSDT" }, { fetchImpl });
+    assert.match(result.errors.orders.message, /não aceitou o filtro/i);
+    assert.match(result.errors.orders.message, /Filtro symbol inválido/);
+    assert.equal(result.errors.orders.status, 400);
   });
 });
 

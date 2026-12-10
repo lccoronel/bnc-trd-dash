@@ -2,49 +2,54 @@
 
 Site estático das ordens e dos trades fechados do bot na Binance. A página só lê a API no navegador. Não fala com o bot, não guarda histórico e não tem token de gravação.
 
-A API fica no repositório [bnc-trd-api](https://github.com/lccoronel/bnc-trd-api), hospedada na Vercel. O formato dos eventos está no contrato do bot, em [docs/api-relatorio.md](https://github.com/lccoronel/bnc-trd/blob/cursor/report-dashboard-events-152a/docs/api-relatorio.md) (pull request [bnc-trd#3](https://github.com/lccoronel/bnc-trd/pull/3)).
+A API publicada é [bnc-trd-api](https://github.com/lccoronel/bnc-trd-api), em `https://bnc-trd-api.vercel.app`. O formato dos eventos está no contrato do bot, em [docs/api-relatorio.md](https://github.com/lccoronel/bnc-trd/blob/cursor/report-dashboard-events-152a/docs/api-relatorio.md) (pull request [bnc-trd#3](https://github.com/lccoronel/bnc-trd/pull/3)).
 
 O resultado é aproximado e não inclui taxa. Simulado (`dry_run`), testnet e ao vivo (`live`) aparecem separados: um modo não entra na soma do outro.
 
 ## Configurar a URL da API
 
-O endereço começa vazio. Nada é carregado até ele existir. Não invente um host.
+O padrão já é `https://bnc-trd-api.vercel.app`, em `js/config.js`. A URL é só a base, sem barra no final e sem `/api/v1`. O painel acrescenta os caminhos.
 
-A URL é só a base, sem barra no final e sem `/api/v1`. O painel acrescenta os caminhos.
+A precedência é:
+
+1. parâmetro `?api=` do link, só naquela visita
+2. endereço salvo neste navegador
+3. `js/config.js`
 
 ### Para todo mundo que abrir o site
 
-Edite `js/config.js` e coloque o endereço real:
+O arquivo já aponta para a API publicada. Se o endereço mudar, edite `js/config.js`:
 
 ```js
 window.DASHBOARD_CONFIG = {
-  apiBaseUrl: "https://<sua-api>"
+  apiBaseUrl: "https://bnc-trd-api.vercel.app"
 };
 ```
 
-Faça commit desse arquivo na `main`. O workflow publica de novo.
-
 ### Só neste celular ou computador
 
-No topo da página, em **Conexão com a API**, cole o endereço e toque em **Salvar neste navegador**. O valor fica no `localStorage` daquele aparelho.
+No topo da página, em **Conexão com a API**, cole outro endereço e toque em **Salvar neste navegador**. Esse valor fica no `localStorage` e passa na frente do padrão. **Esquecer endereço deste navegador** volta para o `js/config.js`.
 
 ### Um link direto
 
-`?api=https://<sua-api>` na URL da página. Vale para aquela visita. Para guardar, use o botão de salvar.
-
-A ordem é: parâmetro `api` do link, depois o que foi salvo no navegador, depois `js/config.js`.
+`?api=https://outra-api` na URL da página. Vale para aquela visita e ganha do endereço salvo.
 
 ## O que a tela pede à API
-
-A API ainda não documentou outro caminho de leitura, então o painel usa:
 
 - `GET /api/v1/orders`
 - `GET /api/v1/trades`
 - `GET /api/v1/summary`
 
-Filtros, quando preenchidos: `mode`, `market`, `symbol`, `strategy`, `from`, `to`. `from` e `to` vão em ISO-8601, do começo ao fim do dia no fuso do navegador.
+Filtros: `mode` (`dry_run`, `testnet` ou `live`), `market` (`spot` ou `futures`), `symbol`, `strategy`, `from` e `to`. `from` e `to` vão em RFC3339, do começo ao fim do dia no fuso do navegador.
 
-Com **Todos** selecionado, a lista pede ordens e trades sem `mode`. O resumo é pedido três vezes, uma para cada modo (`dry_run`, `testnet`, `live`), para a soma não misturar simulado com real. Com um modo só, o resumo daquele modo é o único pedido.
+A API responde 400 se o filtro for inválido. O painel não manda valor parcial:
+
+- Mercado é uma lista: todos, spot ou futuros.
+- Par vai para a API só quando casa com `^[A-Z0-9]{5,20}$` (por exemplo `BTCUSDT`), já em maiúsculas. Enquanto está incompleto, a lista já carregada é filtrada nesta tela, sem novo pedido e sem erro.
+- Estratégia vai para a API só quando o texto é exatamente um nome já visto (como `ma_crossover`, `rsi` ou `breakout`). A API compara por igualdade. Um pedaço do nome filtra só a lista local.
+- Nesse recorte local, os totais continuam os da API. Uma nota avisa que eles não usam o texto incompleto. As listas trazem os 200 registros mais recentes.
+
+Com **Todos** selecionado, a lista pede ordens e trades sem `mode`. O resumo é pedido três vezes, uma para cada modo, para a soma não misturar simulado com real.
 
 O resumo de cada modo usa `gains_quote`, `losses_quote`, `net_quote` e, se a API mandar, `closed_trades`, `winning_trades`, `losing_trades` e `win_rate`. `win_rate` até 1 é fração (0,75 vira 75%). Acima de 1, já é percentual. Se o corpo vier em `by_mode` ou `modes`, o painel também entende. O ajuste fica em `js/api.js`.
 

@@ -1,8 +1,6 @@
-// Endereço base da API do bot, sem barra no final e sem o caminho /api/v1.
-// Deixe vazio até a URL real existir. Não coloque token nenhum neste arquivo.
-//
-// Quando a API estiver no ar, substitua pelo endereço real, por exemplo:
-//   window.DASHBOARD_CONFIG = { apiBaseUrl: "https://<sua-api>" };
+// Endereço base da API, sem barra no final e sem o caminho /api/v1.
+// Não coloque token neste arquivo.
+// O link (?api=) e o endereço salvo no navegador têm prioridade sobre este valor.
 window.DASHBOARD_CONFIG = {
-  apiBaseUrl: "",
+  apiBaseUrl: "https://bnc-trd-api.vercel.app",
 };

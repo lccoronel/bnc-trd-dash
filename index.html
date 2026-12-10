@@ -72,17 +72,20 @@
         <div class="filter-grid">
           <div>
             <label for="filtro-par">Par</label>
-            <input id="filtro-par" name="symbol" list="lista-pares" autocomplete="off" spellcheck="false" placeholder="Qualquer" />
+            <input id="filtro-par" name="symbol" list="lista-pares" autocomplete="off" spellcheck="false" placeholder="BTCUSDT" autocapitalize="characters" />
             <datalist id="lista-pares"></datalist>
           </div>
           <div>
             <label for="filtro-mercado">Mercado</label>
-            <input id="filtro-mercado" name="market" list="lista-mercados" autocomplete="off" spellcheck="false" placeholder="Qualquer" />
-            <datalist id="lista-mercados"></datalist>
+            <select id="filtro-mercado" name="market">
+              <option value="">Todos</option>
+              <option value="spot">Spot</option>
+              <option value="futures">Futuros</option>
+            </select>
           </div>
           <div>
             <label for="filtro-estrategia">Estratégia</label>
-            <input id="filtro-estrategia" name="strategy" list="lista-estrategias" autocomplete="off" spellcheck="false" placeholder="Qualquer" />
+            <input id="filtro-estrategia" name="strategy" list="lista-estrategias" autocomplete="off" spellcheck="false" placeholder="Nome completo" />
             <datalist id="lista-estrategias"></datalist>
           </div>
           <div>
@@ -98,6 +101,8 @@
           </div>
         </div>
       </form>
+
+      <p id="nota-filtro-local" class="hint" hidden></p>
 
       <p id="banner-exemplo" class="banner" role="status" hidden>
         Você está vendo dados de exemplo, inventados para mostrar a tela. Não são operações do bot.
@@ -124,7 +129,7 @@
       <section class="panel lists" aria-labelledby="titulo-listas">
         <div class="section-head">
           <h2 id="titulo-listas">Movimento</h2>
-          <p class="hint">Horários em Brasília.</p>
+          <p class="hint">Horários em Brasília. As listas trazem os 200 registros mais recentes.</p>
         </div>
         <div class="tabs" role="tablist" aria-label="Listas">
           <button type="button" id="tab-ordens" role="tab" aria-selected="true" aria-controls="painel-ordens">
