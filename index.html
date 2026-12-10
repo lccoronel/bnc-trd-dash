@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      name="description"
+      content="Painel das ordens, trades e do resultado do bot de trade na Binance."
+    />
+    <meta name="theme-color" content="#12160f" />
+    <title>Painel de operações · Bot Binance</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2312160f'/%3E%3Cpath d='M8 20.5 16 8l8 12.5' fill='none' stroke='%23e0b15a' stroke-width='2.4' stroke-linejoin='round'/%3E%3Cpath d='M11 20.5h10' stroke='%238fcea8' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Manrope:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./css/styles.css" />
+  </head>
+  <body>
+    <a class="skip" href="#conteudo">Ir para o conteúdo</a>
+    <header class="top">
+      <p class="eyebrow">Bot de trade · Binance</p>
+      <h1>Painel de operações</h1>
+      <p class="lede">Ordens, trades fechados e o resultado do bot. Funciona no celular.</p>
+    </header>
+
+    <main id="conteudo">
+      <details class="panel" id="conexao" open>
+        <summary>Conexão com a API</summary>
+        <form id="form-api" class="stack">
+          <label for="api-url">Endereço da API</label>
+          <p class="hint" id="ajuda-api">
+            Só a URL base, sem barra no final e sem <span class="path">/api/v1</span>. Não cole token.
+          </p>
+          <div class="url-row">
+            <input
+              id="api-url"
+              name="api"
+              type="url"
+              inputmode="url"
+              autocomplete="url"
+              spellcheck="false"
+              placeholder="https://"
+              aria-describedby="ajuda-api erro-url fonte-atual"
+            />
+            <button type="submit" class="button">Salvar neste navegador</button>
+          </div>
+          <p id="erro-url" class="form-error" hidden></p>
+          <p id="fonte-atual" class="hint">Nenhum endereço configurado.</p>
+          <div class="row-actions">
+            <button type="button" class="button button-ghost" id="botao-esquecer">Esquecer endereço deste navegador</button>
+            <button type="button" class="button button-ghost" id="botao-exemplo" aria-pressed="false">
+              Ver dados de exemplo
+            </button>
+          </div>
+        </form>
+      </details>
+
+      <form id="form-filtros" class="panel filters">
+        <div class="filter-block">
+          <span id="rotulo-modo">Modo</span>
+          <div class="modes" role="radiogroup" aria-labelledby="rotulo-modo">
+            <button type="button" data-mode="all" role="radio" aria-checked="true">Todos</button>
+            <button type="button" data-mode="dry_run" role="radio" aria-checked="false">Simulado</button>
+            <button type="button" data-mode="testnet" role="radio" aria-checked="false">Testnet</button>
+            <button type="button" data-mode="live" role="radio" aria-checked="false">Ao vivo</button>
+          </div>
+        </div>
+        <div class="filter-grid">
+          <div>
+            <label for="filtro-par">Par</label>
+            <input id="filtro-par" name="symbol" list="lista-pares" autocomplete="off" spellcheck="false" placeholder="BTCUSDT" autocapitalize="characters" />
+            <datalist id="lista-pares"></datalist>
+          </div>
+          <div>
+            <label for="filtro-mercado">Mercado</label>
+            <select id="filtro-mercado" name="market">
+              <option value="">Todos</option>
+              <option value="spot">Spot</option>
+              <option value="futures">Futuros</option>
+            </select>
+          </div>
+          <div>
+            <label for="filtro-estrategia">Estratégia</label>
+            <input id="filtro-estrategia" name="strategy" list="lista-estrategias" autocomplete="off" spellcheck="false" placeholder="Nome completo" />
+            <datalist id="lista-estrategias"></datalist>
+          </div>
+          <div>
+            <label for="filtro-de">De</label>
+            <input id="filtro-de" name="from" type="date" lang="pt-BR" />
+          </div>
+          <div>
+            <label for="filtro-ate">Até</label>
+            <input id="filtro-ate" name="to" type="date" lang="pt-BR" />
+          </div>
+          <div class="filter-submit">
+            <button type="submit" class="button" id="botao-atualizar">Atualizar</button>
+          </div>
+        </div>
+      </form>
+
+      <p id="nota-filtro-local" class="hint" hidden></p>
+
+      <p id="banner-exemplo" class="banner" role="status" hidden>
+        Você está vendo dados de exemplo, inventados para mostrar a tela. Não são operações do bot.
+      </p>
+      <p id="aviso-parcial" class="banner banner-warn" role="status" hidden></p>
+
+      <section class="panel" aria-labelledby="titulo-totais">
+        <div class="section-head">
+          <h2 id="titulo-totais">Totais</h2>
+          <p class="fee-note">Resultado aproximado. Não inclui a taxa da corretora.</p>
+        </div>
+        <p class="hint">Simulado, testnet e ao vivo ficam separados. Um não entra na soma do outro.</p>
+        <div id="totais"></div>
+        <p id="nota-totais" class="hint">Os totais aparecem quando a API responder.</p>
+      </section>
+
+      <div id="estado" class="state" role="status">
+        <h3>Falta o endereço da API</h3>
+        <p>
+          Cole a URL base aqui em cima quando ela existir. Até lá o painel não mostra operações — ele não inventa histórico do bot.
+        </p>
+      </div>
+
+      <section class="panel lists" aria-labelledby="titulo-listas">
+        <div class="section-head">
+          <h2 id="titulo-listas">Movimento</h2>
+          <p class="hint">Horários em Brasília. As listas trazem os 200 registros mais recentes.</p>
+        </div>
+        <div class="tabs" role="tablist" aria-label="Listas">
+          <button type="button" id="tab-ordens" role="tab" aria-selected="true" aria-controls="painel-ordens">
+            Ordens<span id="contagem-ordens"></span>
+          </button>
+          <button type="button" id="tab-trades" role="tab" aria-selected="false" aria-controls="painel-trades" tabindex="-1">
+            Trades<span id="contagem-trades"></span>
+          </button>
+        </div>
+        <div id="painel-ordens" role="tabpanel" aria-labelledby="tab-ordens">
+          <p class="hint list-note">Uma ordem não tem ganho nem perda. O resultado fica só no trade fechado.</p>
+          <div id="lista-ordens" class="records"></div>
+        </div>
+        <div id="painel-trades" role="tabpanel" aria-labelledby="tab-trades" hidden>
+          <p class="hint list-note">
+            PnL positivo é ganho e negativo é perda. O percentual usa entrada e saída. Trade zero não é nem ganho nem perda.
+          </p>
+          <div id="lista-trades" class="records"></div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <p id="atualizado"></p>
+      <p>Painel estático. A leitura é feita no navegador, direto na API, sem token de gravação.</p>
+    </footer>
+
+    <noscript>
+      <p class="banner banner-warn">Este painel precisa de JavaScript para ler a API no navegador.</p>
+    </noscript>
+
+    <script src="./js/config.js"></script>
+    <script type="module" src="./js/app.js"></script>
+  </body>
+</html>
