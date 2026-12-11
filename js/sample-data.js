@@ -1,9 +1,12 @@
 /**
  * Registros fictícios para o botão "Ver dados de exemplo" e para o servidor
- * local. Não são operações do bot. Ids e estratégias começam com "exemplo-".
+ * local. Não são operações do bot. Ids começam com "exemplo-".
  *
  * O shape segue o contrato do bot: ordem sem PnL, trade com type "trade".
+ * Há uma posição ainda aberta (entrada, stop e alvo, sem saída) e um trade
+ * que bateu o stop, para a frase e a duração aparecerem na tela.
  */
+import { deriveSummary, normalizeTrade } from "./api.js";
 
 export const EXAMPLE_BANNER =
   "Você está vendo dados de exemplo, inventados para mostrar a tela. Não são operações do bot.";
@@ -119,6 +122,134 @@ export function sampleOrders() {
       reduce_only: false,
       close_position: false,
     },
+    {
+      event_id: "exemplo-ordem-eth-entrada",
+      schema_version: 1,
+      type: "order",
+      occurred_at: "2026-12-11T12:15:00Z",
+      mode: "dry_run",
+      market: "futures",
+      symbol: "ETHUSDT",
+      strategy: "rsi",
+      role: "entry",
+      side: "BUY",
+      position_side: "long",
+      order_type: "MARKET",
+      status: "SIMULATED",
+      quantity: 50 / 1455.4,
+      price: 1455.4,
+      client_order_id: "exemplo-entrada-eth-stop",
+      simulated: true,
+      reduce_only: false,
+      close_position: false,
+    },
+    {
+      event_id: "exemplo-ordem-eth-stop-antigo",
+      schema_version: 1,
+      type: "order",
+      occurred_at: "2026-12-11T12:15:01Z",
+      mode: "dry_run",
+      market: "futures",
+      symbol: "ETHUSDT",
+      strategy: "rsi",
+      role: "stop",
+      side: "SELL",
+      position_side: "long",
+      order_type: "STOP_MARKET",
+      status: "SIMULATED",
+      quantity: 50 / 1455.4,
+      price: 1455.4,
+      stop_price: 1443.76,
+      client_order_id: "exemplo-stop-eth-antigo",
+      simulated: true,
+      reduce_only: true,
+      close_position: true,
+    },
+    {
+      event_id: "exemplo-ordem-aberta-entrada",
+      schema_version: 1,
+      type: "order",
+      occurred_at: "2026-12-11T17:20:00Z",
+      mode: "dry_run",
+      market: "futures",
+      symbol: "ETHUSDT",
+      strategy: "rsi",
+      role: "entry",
+      side: "BUY",
+      position_side: "long",
+      order_type: "MARKET",
+      status: "SIMULATED",
+      quantity: 50 / 1442,
+      price: 1442,
+      client_order_id: "exemplo-aberta-entrada",
+      simulated: true,
+      reduce_only: false,
+      close_position: false,
+    },
+    {
+      event_id: "exemplo-ordem-aberta-stop",
+      schema_version: 1,
+      type: "order",
+      occurred_at: "2026-12-11T17:20:01Z",
+      mode: "dry_run",
+      market: "futures",
+      symbol: "ETHUSDT",
+      strategy: "rsi",
+      role: "stop",
+      side: "SELL",
+      position_side: "long",
+      order_type: "STOP_MARKET",
+      status: "SIMULATED",
+      quantity: 50 / 1442,
+      price: 1442,
+      stop_price: 1427.58,
+      client_order_id: "exemplo-aberta-stop",
+      simulated: true,
+      reduce_only: true,
+      close_position: true,
+    },
+    {
+      event_id: "exemplo-ordem-aberta-alvo",
+      schema_version: 1,
+      type: "order",
+      occurred_at: "2026-12-11T17:20:01Z",
+      mode: "dry_run",
+      market: "futures",
+      symbol: "ETHUSDT",
+      strategy: "rsi",
+      role: "take_profit",
+      side: "SELL",
+      position_side: "long",
+      order_type: "TAKE_PROFIT_MARKET",
+      status: "SIMULATED",
+      quantity: 50 / 1442,
+      price: 1470.84,
+      client_order_id: "exemplo-aberta-alvo",
+      simulated: true,
+      reduce_only: true,
+      close_position: true,
+    },
+    {
+      event_id: "exemplo-ordem-recusada",
+      schema_version: 1,
+      type: "order",
+      occurred_at: "2026-12-11T17:30:00Z",
+      mode: "dry_run",
+      market: "futures",
+      symbol: "BTCUSDT",
+      strategy: "ma_crossover",
+      role: "entry",
+      side: "BUY",
+      position_side: "long",
+      order_type: "MARKET",
+      status: "rejected",
+      quantity: 0.001,
+      price: 90000,
+      client_order_id: "exemplo-recusada",
+      simulated: true,
+      reduce_only: false,
+      close_position: false,
+    },
   ];
 }
 
@@ -222,39 +353,95 @@ export function sampleTrades() {
       exit_price_source: "candle",
       entry_client_order_id: "exemplo-cliente-4",
     },
+    {
+      event_id: "exemplo-trade-eth-stop",
+      schema_version: 1,
+      type: "trade",
+      occurred_at: "2026-12-11T14:05:00Z",
+      mode: "dry_run",
+      market: "futures",
+      symbol: "ETHUSDT",
+      strategy: "rsi",
+      position_side: "long",
+      quantity: 50 / 1455.4,
+      entry_price: 1455.4,
+      exit_price: 1443.76,
+      pnl_quote: -0.45,
+      fees_included: true,
+      approximate: true,
+      close_reason: "stop",
+      exit_price_source: "fill",
+      entry_client_order_id: "exemplo-entrada-eth-stop",
+      exit_client_order_id: "exemplo-saida-eth-stop",
+    },
+    {
+      event_id: "exemplo-trade-sol-sinal",
+      schema_version: 1,
+      type: "trade",
+      occurred_at: "2026-12-11T16:10:00Z",
+      mode: "dry_run",
+      market: "futures",
+      symbol: "SOLUSDT",
+      strategy: "rsi",
+      position_side: "long",
+      quantity: 50 / 57,
+      entry_price: 57,
+      exit_price: 57.4,
+      pnl_quote: (57.4 - 57) * (50 / 57),
+      fees_included: false,
+      approximate: true,
+      close_reason: "signal",
+      exit_price_source: "fill",
+      entry_client_order_id: "exemplo-entrada-sol-ausente",
+    },
   ];
 }
 
 /** Resumo plano de um modo. Bate com a soma dos trades de exemplo desse modo. */
 export function sampleSummary(mode) {
-  const byMode = {
-    dry_run: {
-      gains_quote: 10,
-      losses_quote: 4,
-      net_quote: 6,
-      closed_trades: 3,
-      winning_trades: 1,
-      losing_trades: 1,
-      win_rate: 0.5,
-    },
-    testnet: {
-      gains_quote: 0,
-      losses_quote: 50,
-      net_quote: -50,
-      closed_trades: 1,
-      winning_trades: 0,
-      losing_trades: 1,
-      win_rate: 0,
-    },
-    live: {
-      gains_quote: 8,
-      losses_quote: 0,
-      net_quote: 8,
-      closed_trades: 1,
-      winning_trades: 1,
-      losing_trades: 0,
-      win_rate: 1,
-    },
+  const trades = sampleTrades()
+    .map(normalizeTrade)
+    .filter((trade) => trade && trade.mode === mode);
+  const derived = deriveSummary(trades);
+  return {
+    example: true,
+    mode,
+    gains_quote: derived.gainsQuote,
+    losses_quote: derived.lossesQuote,
+    net_quote: derived.netQuote,
+    closed_trades: derived.closedTrades,
+    winning_trades: derived.winningTrades,
+    losing_trades: derived.losingTrades,
+    win_rate: derived.winRate,
   };
-  return { example: true, mode, ...(byMode[mode] || {}) };
+}
+
+/**
+ * Status fictício do Mac Mini. `now` deixa o "há 40 s" estável nos testes.
+ * Não é o processo de verdade.
+ */
+export function sampleStatus(now = new Date()) {
+  const seen = new Date(now.getTime() - 40_000);
+  const started = new Date(now.getTime() - (3 * 60 * 60 + 40 * 60) * 1000);
+  return {
+    example: true,
+    server_time: now.toISOString(),
+    instances: [
+      {
+        instance: "mac-mini",
+        version: "exemplo-0.9.0",
+        commit: "a1b2c3d4e5f67890",
+        built_at: "2026-12-10T15:00:00Z",
+        started_at: started.toISOString(),
+        mode: "dry_run",
+        config_source: "arquivo",
+        config_name: "exemplo.yaml",
+        symbols: ["BTCUSDT", "ETHUSDT", "SOLUSDT"],
+        sent_at: seen.toISOString(),
+        last_seen: seen.toISOString(),
+        online: true,
+        uptime_seconds: 3 * 60 * 60 + 40 * 60,
+      },
+    ],
+  };
 }

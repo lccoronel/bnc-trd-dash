@@ -9,7 +9,7 @@ import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
 
 import { deriveSummary, matchesFilters, normalizeOrder, normalizeTrade } from "../js/api.js";
-import { sampleOrders, sampleSummary, sampleTrades } from "../js/sample-data.js";
+import { sampleOrders, sampleStatus, sampleSummary, sampleTrades } from "../js/sample-data.js";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -89,6 +89,8 @@ export function createExampleApi({ empty = false } = {}) {
       body = { example: true, trades: empty ? [] : filteredRaw(sampleTrades(), filters, normalizeTrade) };
     } else if (url.pathname === "/api/v1/summary") {
       body = summaryBody(filters, empty);
+    } else if (url.pathname === "/api/v1/status") {
+      body = empty ? { example: true, instances: [], server_time: new Date().toISOString() } : sampleStatus();
     } else {
       status = 404;
       body = { example: true, error: "caminho não encontrado" };

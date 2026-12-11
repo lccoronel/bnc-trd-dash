@@ -74,18 +74,21 @@ const ROLES = {
   entry: "Entrada",
   exit: "Saída",
   stop: "Stop",
+  take_profit: "Alvo",
   flatten: "Zeragem",
 };
 
 const CLOSE_REASONS = {
-  signal: "Estratégia",
+  signal: "Sinal da estratégia",
+  stop: "Stop",
+  take_profit: "Alvo (take profit)",
   flatten: "Zeragem",
   exchange: "Sumiu na corretora",
 };
 
 const EXIT_SOURCES = {
   fill: "Preço da ordem",
-  candle: "Fechamento do candle",
+  candle: "Fechamento da vela",
 };
 
 const MODES = {
@@ -132,6 +135,61 @@ export function formatPercent(value) {
   if (number > 0) return `+${digits}%`;
   if (number < 0) return `−${digits}%`;
   return `${digits}%`;
+}
+
+/** Percentual sem sinal, para distâncias ("1,00% acima"). */
+export function formatAbsPercent(value) {
+  if (value == null || Number.isNaN(Number(value))) return null;
+  return `${percentFormat.format(Math.abs(Number(value)))}%`;
+}
+
+/** Preço em pt-BR. De 1 para cima, dois decimais: 1455,4 vira 1.455,40. */
+export function formatPlainPrice(value) {
+  if (value == null || Number.isNaN(Number(value)) || Number(value) === 0) return "—";
+  const number = Number(value);
+  const abs = Math.abs(number);
+  const digits = abs >= 1 ? 2 : 6;
+  return new Intl.NumberFormat("pt-BR", {
+    minimumFractionDigits: Math.min(2, digits),
+    maximumFractionDigits: digits,
+  }).format(number);
+}
+
+/** USDT sem sinal de ganho ou perda. Serve para tamanho de posição. */
+export function formatQuotePlain(value) {
+  if (value == null || Number.isNaN(Number(value))) return "—";
+  return `${quoteFormat.format(Math.abs(Number(value)))} USDT`;
+}
+
+/**
+ * Duração curta: 110 minutos viram "1h50".
+ * Menos de 45 segundos fica "menos de 1 min".
+ */
+export function formatDuration(ms) {
+  if (ms == null || !Number.isFinite(ms) || ms < 0) return null;
+  if (ms < 45_000) return "menos de 1 min";
+  const totalMinutes = Math.round(ms / 60_000);
+  if (totalMinutes < 60) return totalMinutes === 1 ? "1 min" : `${totalMinutes} min`;
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours < 48) return minutes === 0 ? `${hours}h` : `${hours}h${String(minutes).padStart(2, "0")}`;
+  const days = Math.floor(hours / 24);
+  const remHours = hours % 24;
+  return remHours ? `${days}d ${remHours}h` : `${days}d`;
+}
+
+/** "há 40 s", "há 3 min", "há 2 h". Abaixo de 5 segundos, "agora". */
+export function formatAgo(date, now = new Date()) {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return "—";
+  const seconds = Math.floor((now.getTime() - date.getTime()) / 1000);
+  if (seconds < 5) return "agora";
+  if (seconds < 60) return `há ${seconds} s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `há ${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `há ${hours} h`;
+  const days = Math.floor(hours / 24);
+  return `há ${days} d`;
 }
 
 /**
