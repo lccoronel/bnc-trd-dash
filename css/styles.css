@@ -266,6 +266,8 @@ input, select {
 
 .tone-positive .total-value, .pnl.tone-positive { color: var(--gain); }
 .tone-negative .total-value, .pnl.tone-negative { color: var(--loss); }
+.unrealized.tone-positive { color: var(--gain); }
+.unrealized.tone-negative { color: var(--loss); }
 
 .state {
   margin: 0 0 14px;
@@ -389,6 +391,189 @@ input, select {
 .ids { margin-top: 10px; color: var(--muted); font-size: 0.86rem; }
 .ids summary { min-height: 36px; color: var(--text); font-weight: 650; }
 .ids p { margin: 0 0 4px; overflow-wrap: anywhere; font-family: var(--mono); font-size: 0.78rem; }
+
+.story {
+  margin: 0 0 10px;
+  font-size: 1.05rem;
+  line-height: 1.55;
+}
+
+.result-line {
+  margin: 0 0 6px;
+  font-size: 1.05rem;
+  line-height: 1.45;
+}
+
+.result-line .nums {
+  font-family: var(--mono);
+  font-weight: 650;
+}
+
+.tone-positive .nums, .result-line.tone-positive .nums { color: var(--gain); }
+.tone-negative .nums, .result-line.tone-negative .nums { color: var(--loss); }
+
+.duration, .aside {
+  margin: 0 0 8px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0 0;
+}
+
+.badge-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: 100%;
+}
+
+.badge {
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.badge[aria-expanded="true"] {
+  background: var(--gold-dim);
+  border-color: transparent;
+  color: var(--gold);
+}
+
+.badge-tip {
+  margin: 6px 0 0;
+  max-width: 36rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
+.presence {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  font-weight: 700;
+}
+
+.dot {
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 50%;
+  background: var(--faint);
+  flex: 0 0 auto;
+}
+
+.dot-on { background: var(--gain); }
+.dot-off { background: var(--loss); }
+
+.status-card + .status-card { margin-top: 14px; }
+
+.status-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+
+.status-list div { min-width: 0; }
+
+.status-list dt {
+  color: var(--faint);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.status-list dd {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.status-list a { color: var(--gold); }
+
+.mode-story + .mode-story {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.mode-story h3 { margin-bottom: 8px; font-size: 1rem; }
+
+.plain-list {
+  margin: 8px 0;
+  padding-left: 1.1rem;
+  color: var(--text);
+  line-height: 1.45;
+}
+
+.plain-list li { margin: 0 0 4px; }
+
+.hour-caption { margin: 12px 0 6px; }
+
+.hour-strip {
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  gap: 3px;
+  height: 72px;
+  align-items: end;
+  padding: 6px;
+  border-radius: 12px;
+  background: rgba(13, 17, 12, 0.55);
+}
+
+.hour-bar {
+  display: block;
+  width: 100%;
+  min-height: 2px;
+  border-radius: 3px 3px 0 0;
+  background: var(--line-strong);
+}
+
+.hour-bar.up { background: var(--gain); }
+.hour-bar.down { background: var(--loss); }
+.hour-bar.flat { background: var(--gold); }
+
+.hour-labels {
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  gap: 3px;
+  margin-top: 4px;
+  color: var(--faint);
+  font-size: 0.68rem;
+  font-family: var(--mono);
+}
+
+.hour-labels span { text-align: center; overflow: hidden; }
+
+.glossary { padding: 4px 2px 2px; }
+.glossary summary { font-size: 1.05rem; }
+.glossary-list { display: grid; gap: 12px; margin: 8px 0 4px; }
+.glossary-list dt { font-weight: 700; }
+.glossary-list dd { margin: 4px 0 0; color: var(--muted); line-height: 1.5; }
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
 
 .foot { color: var(--faint); font-size: 0.86rem; }
 .foot p { margin: 0 0 6px; }

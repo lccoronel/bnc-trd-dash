@@ -6,21 +6,42 @@ import {
   deriveSummary,
   emptySummary,
   fetchDashboard,
+  markFromTicker,
   matchesFilters,
   modesForTotals,
   normalizeOrder,
+  normalizeStatus,
   normalizeSymbolInput,
   normalizeSummary,
   normalizeTrade,
+  publicTickerUrl,
   sortByNewest,
   splitDashboardFilters,
   apiFilterKey,
   summaryHasNumbers,
 } from "./api.js";
 import {
+  GLOSSARY,
+  commitUrl,
+  describeDay,
+  describeLastSeen,
+  describeOpenPosition,
+  describePositionSize,
+  describeTrade,
+  describeUnrealized,
+  deriveOpenPositions,
+  entryOrderForTrade,
+  isInstanceOnline,
+  marketTip,
+  modeTip,
+  shortCommit,
+  strategyTip,
+} from "./explain.js";
+import {
   formatAmount,
   formatCloseReason,
   formatCount,
+  formatDuration,
   formatExitSource,
   formatMarket,
   formatMode,
@@ -71,6 +92,15 @@ const els = {
   botaoExemplo: document.querySelector("#botao-exemplo"),
   botaoEsquecer: document.querySelector("#botao-esquecer"),
   botaoAtualizar: document.querySelector("#botao-atualizar"),
+  conteudo: document.querySelector("#conteudo"),
+  secaoStatus: document.querySelector("#secao-status"),
+  statusBot: document.querySelector("#status-bot"),
+  secaoPosicoes: document.querySelector("#secao-posicoes"),
+  listaPosicoes: document.querySelector("#lista-posicoes"),
+  notaPosicoes: document.querySelector("#nota-posicoes"),
+  secaoResumo: document.querySelector("#secao-resumo"),
+  resumoDia: document.querySelector("#resumo-dia"),
+  glossario: document.querySelector("#glossario"),
 };
 
 const state = {
@@ -92,6 +122,8 @@ const state = {
 let requestSeq = 0;
 let controller = null;
 let debounceTimer = null;
+let markSeq = 0;
+let tipSeq = 0;
 
 boot();
 
@@ -125,7 +157,9 @@ function boot() {
   });
   els.botaoEsquecer.addEventListener("click", forgetUrl);
   document.querySelector("#botao-tentar")?.addEventListener("click", refresh);
+  els.conteudo.addEventListener("click", onBadgeClick);
 
+  renderGlossary();
   renderSource();
   renderEmptyTotals();
   if (state.apiBaseUrl) refresh();
@@ -333,6 +367,7 @@ async function loadFromApi() {
     els.bannerExemplo.hidden = true;
     els.listaOrdens.replaceChildren();
     els.listaTrades.replaceChildren();
+    hideStory();
     renderEmptyTotals();
   }
   setLoading(true);
@@ -411,6 +446,8 @@ async function showExample() {
       orders,
       trades,
       summaries,
+      status: normalizeStatus(sample.sampleStatus()),
+      statusError: null,
       errors: { orders: null, trades: null, summaries: summaryErrors },
     });
   } finally {
@@ -457,6 +494,7 @@ function showWaiting() {
   els.contagemTrades.textContent = "";
   els.listaOrdens.replaceChildren();
   els.listaTrades.replaceChildren();
+  hideStory();
   els.atualizado.textContent = "";
   els.estado.hidden = false;
   els.estado.className = "state";
@@ -487,6 +525,7 @@ function renderFailure(message) {
   els.notaTotais.textContent = "";
   els.listaOrdens.replaceChildren();
   els.listaTrades.replaceChildren();
+  hideStory();
   els.contagemOrdens.textContent = "";
   els.contagemTrades.textContent = "";
   els.atualizado.textContent = "";
@@ -519,9 +558,12 @@ function renderDashboard(result) {
 
   clearUrlError();
   renderNotices(result);
+  renderStatus(result);
+  renderOpenPositions(result);
+  renderDaySummary(result);
   renderTotals(result);
   renderList(els.listaOrdens, result.orders, "order", result.errors.orders);
-  renderList(els.listaTrades, result.trades, "trade", result.errors.trades);
+  renderList(els.listaTrades, result.trades, "trade", result.errors.trades, result.orders);
   els.contagemOrdens.textContent = result.errors.orders ? "" : ` (${formatCount(result.orders.length)})`;
   els.contagemTrades.textContent = result.errors.trades ? "" : ` (${formatCount(result.trades.length)})`;
   rememberNames(result.orders, result.trades);
@@ -540,11 +582,11 @@ function renderDashboard(result) {
 
 function renderNotices(result) {
   const parts = [];
-  if (result.errors.orders) parts.push(`Ordens: ${result.errors.orders.message}`);
-  if (result.errors.trades) parts.push(`Trades: ${result.errors.trades.message}`);
+  if (result.errors.orders) parts.push(result.errors.orders.message);
+  if (result.errors.trades) parts.push(result.errors.trades.message);
   for (const mode of result.modes || []) {
     const error = result.errors.summaries?.[mode];
-    if (error) parts.push(`Totais ${formatMode(mode)}: ${error.message}`);
+    if (error) parts.push(error.message);
   }
   els.avisoParcial.hidden = parts.length === 0;
   els.avisoParcial.textContent = parts.join(" ");
@@ -618,7 +660,7 @@ function totalCard(label, value, tone, detail) {
   ]);
 }
 
-function renderList(container, records, kind, error) {
+function renderList(container, records, kind, error, orders) {
   container.replaceChildren();
   if (error) {
     container.append(
@@ -645,7 +687,9 @@ function renderList(container, records, kind, error) {
     return;
   }
 
-  for (const record of records) container.append(renderRecord(record, kind));
+  for (const record of records) {
+    container.append(kind === "trade" ? renderTradeCard(record, orders) : renderRecord(record, kind));
+  }
 }
 
 function renderRecord(record, kind) {
@@ -694,7 +738,7 @@ function renderRecord(record, kind) {
             { datetime: record.occurredAt ? record.occurredAt.toISOString() : undefined },
             formatTime(record.occurredAt),
           ),
-          " · Brasília",
+          " · horário de Brasília",
         ]),
       ]),
       topEnd,
@@ -717,11 +761,13 @@ function renderRecord(record, kind) {
 
 function tradeCaveat(record) {
   const parts = [];
-  const noFee = record.feesIncluded !== true;
-  const approx = record.approximate !== false;
-  if (approx || noFee) parts.push("Aproximado, sem taxa.");
+  if (record.feesIncluded === true) {
+    parts.push("Aproximado. No simulado, a taxa estimada já entrou neste valor.");
+  } else if (record.approximate !== false || record.feesIncluded === false) {
+    parts.push("Aproximado, sem a taxa da corretora.");
+  }
   if (String(record.exitPriceSource).toLowerCase() === "candle") {
-    parts.push("A saída usa o fechamento do candle, não o negócio na corretora.");
+    parts.push("A saída usa o fechamento da vela, não o negócio na corretora.");
   }
   return parts.join(" ");
 }
@@ -805,6 +851,342 @@ function renderSource() {
 function updateExampleButton() {
   els.botaoExemplo.textContent = state.localExample ? "Sair dos dados de exemplo" : "Ver dados de exemplo";
   els.botaoExemplo.setAttribute("aria-pressed", state.localExample ? "true" : "false");
+}
+
+function hideStory() {
+  markSeq += 1;
+  els.secaoStatus.hidden = true;
+  els.statusBot.replaceChildren();
+  els.secaoPosicoes.hidden = true;
+  els.listaPosicoes.replaceChildren();
+  els.secaoResumo.hidden = true;
+  els.resumoDia.replaceChildren();
+}
+
+function renderStatus(result) {
+  els.secaoStatus.hidden = false;
+  const instances = result.status?.instances || [];
+  if (result.statusError || instances.length === 0) {
+    els.statusBot.replaceChildren(
+      el(
+        "p",
+        { class: "hint" },
+        "A versão ainda não foi informada pelo bot. O restante do painel segue normal.",
+      ),
+    );
+    return;
+  }
+  const now = new Date();
+  els.statusBot.replaceChildren(...instances.map((instance) => renderInstance(instance, now)));
+}
+
+function renderInstance(instance, now) {
+  const online = isInstanceOnline(instance, now);
+  const commit = shortCommit(instance.commit);
+  const href = commitUrl(instance.commit);
+  const rows = [];
+  if (instance.version) rows.push(fact("Versão", instance.version));
+  if (commit) {
+    rows.push(
+      fact(
+        "Commit",
+        href
+          ? el("a", { href, rel: "noreferrer noopener", target: "_blank" }, `${commit} (abre no GitHub)`)
+          : commit,
+      ),
+    );
+  }
+  if (instance.builtAt) rows.push(fact("Montado em", `${formatTime(instance.builtAt)} (horário de Brasília)`));
+  if (instance.startedAt) rows.push(fact("No ar desde", `${formatTime(instance.startedAt)} (horário de Brasília)`));
+  if (instance.uptimeSeconds != null) {
+    rows.push(fact("Tempo ligado", formatDuration(instance.uptimeSeconds * 1000) || "—"));
+  }
+  rows.push(fact("Visto por último", describeLastSeen(instance, now)));
+  if (instance.mode) rows.push(fact("Modo", formatMode(instance.mode)));
+  const config = [instance.configName, instance.configSource].filter(Boolean).join(" · ");
+  if (config) rows.push(fact("Configuração", config));
+  if (instance.symbols?.length) rows.push(fact("Pares", instance.symbols.join(", ")));
+
+  const name = instance.instance ? ` · ${instance.instance}` : "";
+  return el("article", { class: "status-card" }, [
+    el("p", { class: "presence" }, [
+      el("span", { class: online ? "dot dot-on" : "dot dot-off", "aria-hidden": "true" }),
+      `${online ? "No ar" : "Sem sinal"}${name}`,
+    ]),
+    el("dl", { class: "status-list" }, rows),
+  ]);
+}
+
+function renderOpenPositions(result) {
+  els.secaoPosicoes.hidden = false;
+  const filters = readUiFilters();
+  const dated = Boolean(filters.from || filters.to);
+  els.notaPosicoes.textContent = dated
+    ? "Entrada que ainda não teve saída neste recorte. Com filtro de data, uma saída fora do período pode fazer uma operação antiga parecer aberta. O stop costuma ficar perto de 1,5 vez o ATR e o alvo perto de 2 vezes, limitado entre 0,5% e 2%. Depois de um stop, o bot espera 3 velas."
+    : "Entrada que ainda não teve saída. O stop costuma ficar perto de 1,5 vez o ATR e o alvo perto de 2 vezes, limitado entre 0,5% e 2% do preço. Depois de um stop, o bot espera 3 velas antes de entrar de novo.";
+
+  if (result.errors.orders) {
+    els.listaPosicoes.replaceChildren(
+      el("p", {}, `Sem as ordens não dá para saber o que ainda está aberto. ${result.errors.orders.message}`),
+    );
+    return;
+  }
+  if (result.errors.trades) {
+    els.listaPosicoes.replaceChildren(
+      el(
+        "p",
+        {},
+        `Os trades não carregaram, então uma operação já fechada poderia parecer aberta. ${result.errors.trades.message}`,
+      ),
+    );
+    return;
+  }
+
+  const positions = deriveOpenPositions(result.orders, result.trades);
+  if (positions.length === 0) {
+    els.listaPosicoes.replaceChildren(
+      el(
+        "p",
+        { class: "hint" },
+        "Nenhuma posição aberta neste recorte. Quando o bot entra e ainda não saiu, o card aparece aqui.",
+      ),
+    );
+    return;
+  }
+
+  markSeq += 1;
+  const seq = markSeq;
+  els.listaPosicoes.replaceChildren(...positions.map(renderPosition));
+  fillMarks(positions, seq);
+}
+
+function renderPosition(position) {
+  const story = describeOpenPosition(position);
+  const size = describePositionSize(position);
+  return el("article", { class: "record" }, [
+    el("h3", {}, position.symbol || "Par não informado"),
+    el("p", { class: "story" }, story.lead),
+    el("p", { class: "story" }, story.stopSentence),
+    el("p", { class: "story" }, story.targetSentence),
+    size ? el("p", { class: "aside" }, size) : null,
+    el("div", { class: "badges" }, [
+      badge(formatMarket(position.market), marketTip(position.market)),
+      badge(position.strategy || "Estratégia", strategyTip(position.strategy)),
+      badge(formatMode(position.mode), modeTip(position.mode)),
+    ]),
+    el("p", { class: "aside unrealized", "data-mark": position.key, hidden: true }),
+  ]);
+}
+
+async function fillMarks(positions, seq) {
+  const jobs = new Map();
+  for (const position of positions) {
+    const url = publicTickerUrl(position.symbol, position.market, position.mode);
+    if (!url || jobs.has(url)) continue;
+    jobs.set(
+      url,
+      fetch(url, { cache: "no-store", credentials: "omit" })
+        .then(async (response) => (response.ok ? markFromTicker(await response.json()) : null))
+        .catch(() => null),
+    );
+  }
+
+  const prices = new Map();
+  await Promise.all(
+    [...jobs.entries()].map(async ([url, job]) => {
+      prices.set(url, await job);
+    }),
+  );
+  if (seq !== markSeq) return;
+
+  for (const position of positions) {
+    const url = publicTickerUrl(position.symbol, position.market, position.mode);
+    const mark = url ? prices.get(url) : null;
+    const view = mark == null ? null : describeUnrealized(position, mark);
+    if (!view) continue;
+    const node = els.listaPosicoes.querySelector(`[data-mark="${CSS.escape(position.key)}"]`);
+    if (!node) continue;
+    node.hidden = false;
+    node.className = `aside unrealized tone-${view.tone}`;
+    node.textContent = view.text;
+  }
+}
+
+function renderDaySummary(result) {
+  els.secaoResumo.hidden = false;
+  if (result.errors.trades) {
+    els.resumoDia.replaceChildren(
+      el("p", {}, `Os trades não carregaram, então o resumo do dia fica de fora. ${result.errors.trades.message}`),
+    );
+    return;
+  }
+  const filters = readUiFilters();
+  const scope = filters.from || filters.to ? "range" : "today";
+  const modes = result.modes?.length ? result.modes : REPORT_MODES;
+  els.resumoDia.replaceChildren(
+    ...modes.map((mode) => {
+      const trades = result.trades.filter((trade) => trade.mode === mode);
+      const story = describeDay(trades, {
+        now: new Date(),
+        scope,
+        modeLabel: formatMode(mode).toLowerCase(),
+      });
+      return renderDayBlock(story, formatMode(mode));
+    }),
+  );
+}
+
+function renderDayBlock(story, title) {
+  const children = [el("h3", {}, title), el("p", { class: "story" }, story.lead)];
+  if (story.weight) children.push(el("p", { class: "story" }, story.weight));
+  if (!story.empty) {
+    if (story.pairs.length) {
+      children.push(
+        el("div", {}, [
+          el("p", { class: "hint" }, "Por par"),
+          el("ul", { class: "plain-list" }, story.pairs.map((line) => el("li", {}, line))),
+        ]),
+      );
+    }
+    if (story.reasons.length) {
+      children.push(
+        el("div", {}, [
+          el("p", { class: "hint" }, "Por motivo da saída"),
+          el("ul", { class: "plain-list" }, story.reasons.map((line) => el("li", {}, line))),
+        ]),
+      );
+    }
+    const max = Math.max(...story.hours.map((hour) => hour.count), 0);
+    const bars = story.hours.map((hour) => {
+      const height = hour.count === 0 || max === 0 ? 2 : Math.max(8, Math.round((hour.count / max) * 64));
+      const tone = hour.count === 0 ? "" : hour.net > 0 ? "up" : hour.net < 0 ? "down" : "flat";
+      const net = hour.netKnown ? formatQuoteMagnitude(hour.net) : "sem resultado";
+      const count = hour.count === 1 ? "1 operação" : `${hour.count} operações`;
+      return el("span", {
+        class: `hour-bar ${tone}`.trim(),
+        style: `height:${height}px`,
+        title: `${hour.label}: ${count}, líquido ${net}`,
+      });
+    });
+    const spoken = story.hours
+      .filter((hour) => hour.count > 0)
+      .map((hour) => {
+        const net = hour.netKnown ? formatQuoteMagnitude(hour.net) : "sem resultado";
+        const count = hour.count === 1 ? "1 operação" : `${hour.count} operações`;
+        return el("li", {}, `${hour.label}: ${count}, líquido ${net}`);
+      });
+    children.push(
+      el("p", { class: "hint hour-caption" }, story.hourCaption),
+      el("div", { class: "hour-strip", "aria-hidden": "true" }, bars),
+      el("div", { class: "hour-labels", "aria-hidden": "true" }, story.hours.map((hour) => el("span", {}, hour.hour % 6 === 0 ? hour.label : ""))),
+      spoken.length ? el("ul", { class: "sr-only" }, spoken) : null,
+    );
+  }
+  return el("section", { class: "mode-story" }, children);
+}
+
+function renderTradeCard(record, orders) {
+  const story = describeTrade(record, entryOrderForTrade(orders, record));
+  const numbers = [el("span", { class: "nums" }, story.resultQuote)];
+  if (story.resultPercent) numbers.push(document.createTextNode(" "), el("span", { class: "nums" }, `(${story.resultPercent})`));
+
+  const article = el("article", { class: "record record-trade" }, [
+    el("div", { class: "record-top" }, [
+      el("div", {}, [
+        el("h3", {}, record.symbol || "Par não informado"),
+        el("p", { class: "when" }, [
+          el(
+            "time",
+            { datetime: record.occurredAt ? record.occurredAt.toISOString() : undefined },
+            formatTime(record.occurredAt),
+          ),
+          " · horário de Brasília",
+        ]),
+      ]),
+      el("p", { class: `pnl tone-${story.tone}` }, [
+        el("strong", {}, story.resultQuote),
+        story.resultPercent ? el("span", { class: "pct" }, story.resultPercent) : null,
+      ]),
+    ]),
+    el("p", { class: "story" }, story.lead),
+    el("p", { class: `result-line tone-${story.tone}` }, [document.createTextNode("Resultado: "), ...numbers]),
+    story.flatNote ? el("p", { class: "aside" }, story.flatNote) : null,
+    story.priceMove ? el("p", { class: "aside" }, story.priceMove) : null,
+    story.feeNote ? el("p", { class: "aside" }, story.feeNote) : null,
+    story.duration ? el("p", { class: "duration" }, story.duration) : null,
+    el("div", { class: "badges" }, [
+      badge(formatMarket(record.market), marketTip(record.market)),
+      badge(record.strategy || "Estratégia", strategyTip(record.strategy)),
+      badge(formatMode(record.mode), modeTip(record.mode)),
+    ]),
+  ]);
+
+  const caveat = tradeCaveat(record);
+  if (caveat) article.append(el("p", { class: "caveat" }, caveat));
+
+  article.append(
+    el("details", { class: "ids" }, [
+      el("summary", {}, "Números"),
+      el("dl", { class: "facts" }, tradeFacts(record)),
+    ]),
+  );
+  const extra = extraLines(record);
+  if (extra.length) {
+    article.append(
+      el("details", { class: "ids" }, [
+        el("summary", {}, "Identificadores"),
+        ...extra.map((line) => el("p", {}, line)),
+      ]),
+    );
+  }
+  return article;
+}
+
+function tradeFacts(record) {
+  return [
+    fact("Mercado", formatMarket(record.market)),
+    fact("Estratégia", record.strategy || "—"),
+    fact("Lado", formatSide(record)),
+    fact("Quantidade", formatAmount(record.quantity)),
+    fact("Entrada", formatAmount(record.entryPrice)),
+    fact("Saída", formatAmount(record.exitPrice)),
+    fact("Modo", pill(formatMode(record.mode), `pill pill-${record.mode || "unknown"}`)),
+    fact("Fechamento", formatCloseReason(record.closeReason)),
+    fact("Preço de saída", formatExitSource(record.exitPriceSource)),
+  ];
+}
+
+function badge(label, tip) {
+  tipSeq += 1;
+  const id = `dica-${tipSeq}`;
+  return el("div", { class: "badge-wrap" }, [
+    el("button", { type: "button", class: "badge", "aria-expanded": "false", "aria-controls": id }, label),
+    el("p", { id, class: "badge-tip", hidden: true }, tip),
+  ]);
+}
+
+function onBadgeClick(event) {
+  const button = event.target.closest("button.badge");
+  if (!button || !els.conteudo.contains(button)) return;
+  const tip = document.getElementById(button.getAttribute("aria-controls"));
+  if (!tip) return;
+  const willOpen = button.getAttribute("aria-expanded") !== "true";
+  button.setAttribute("aria-expanded", willOpen ? "true" : "false");
+  tip.hidden = !willOpen;
+}
+
+function renderGlossary() {
+  els.glossario.replaceChildren(
+    el("details", { class: "panel glossary" }, [
+      el("summary", {}, "O que significa?"),
+      el("p", { class: "hint" }, "Palavras que aparecem nos cards, em linguagem comum."),
+      el(
+        "dl",
+        { class: "glossary-list" },
+        GLOSSARY.flatMap((item) => [el("dt", {}, item.term), el("dd", {}, item.text)]),
+      ),
+    ]),
+  );
 }
 
 function showUrlError(message) {

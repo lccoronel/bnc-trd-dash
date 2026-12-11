@@ -24,7 +24,10 @@
     <header class="top">
       <p class="eyebrow">Bot de trade · Binance</p>
       <h1>Painel de operações</h1>
-      <p class="lede">Ordens, trades fechados e o resultado do bot. Funciona no celular.</p>
+      <p class="lede">
+        O que o bot fez, em linguagem simples: o que está aberto, como foi o dia e cada operação fechada.
+        Funciona no celular. Horários no horário de Brasília.
+      </p>
     </header>
 
     <main id="conteudo">
@@ -109,6 +112,34 @@
       </p>
       <p id="aviso-parcial" class="banner banner-warn" role="status" hidden></p>
 
+      <section class="panel" id="secao-status" aria-labelledby="titulo-status" hidden>
+        <div class="section-head">
+          <h2 id="titulo-status">Agora no Mac Mini</h2>
+          <p class="hint">O processo que roda aí. Horário de Brasília.</p>
+        </div>
+        <div id="status-bot"></div>
+      </section>
+
+      <section class="panel" id="secao-posicoes" aria-labelledby="titulo-posicoes" hidden>
+        <div class="section-head">
+          <h2 id="titulo-posicoes">Posições abertas agora</h2>
+        </div>
+        <p class="hint" id="nota-posicoes">
+          Entrada que ainda não teve saída. O stop costuma ficar perto de 1,5 vez o ATR e o alvo perto de 2 vezes, limitado entre 0,5% e 2% do preço. Depois de um stop, o bot espera 3 velas antes de entrar de novo.
+        </p>
+        <div id="lista-posicoes" class="records"></div>
+      </section>
+
+      <section class="panel" id="secao-resumo" aria-labelledby="titulo-resumo" hidden>
+        <div class="section-head">
+          <h2 id="titulo-resumo">Resumo do dia em linguagem simples</h2>
+          <p class="hint">Simulado, testnet e ao vivo continuam separados. O número é aproximado.</p>
+        </div>
+        <div id="resumo-dia"></div>
+      </section>
+
+      <div id="glossario"></div>
+
       <section class="panel" aria-labelledby="titulo-totais">
         <div class="section-head">
           <h2 id="titulo-totais">Totais</h2>
@@ -129,7 +160,7 @@
       <section class="panel lists" aria-labelledby="titulo-listas">
         <div class="section-head">
           <h2 id="titulo-listas">Movimento</h2>
-          <p class="hint">Horários em Brasília. As listas trazem os 200 registros mais recentes.</p>
+          <p class="hint">Horário de Brasília. As listas trazem os 200 registros mais recentes.</p>
         </div>
         <div class="tabs" role="tablist" aria-label="Listas">
           <button type="button" id="tab-ordens" role="tab" aria-selected="true" aria-controls="painel-ordens">
@@ -145,7 +176,7 @@
         </div>
         <div id="painel-trades" role="tabpanel" aria-labelledby="tab-trades" hidden>
           <p class="hint list-note">
-            PnL positivo é ganho e negativo é perda. O percentual usa entrada e saída. Trade zero não é nem ganho nem perda.
+            Cada card conta a operação em uma frase. Verde é lucro, vermelho é prejuízo, e zero não é nenhum dos dois.
           </p>
           <div id="lista-trades" class="records"></div>
         </div>

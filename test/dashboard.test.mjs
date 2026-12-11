@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
+import { createExampleApi } from "../dev/example-api.mjs";
 import {
   ApiError,
   applyLocalFilters,
@@ -10,13 +11,28 @@ import {
   deriveSummary,
   fetchDashboard,
   normalizeBaseUrl,
+  normalizeInstance,
   normalizeOrder,
+  normalizeStatus,
   normalizeTrade,
+  publicTickerUrl,
   splitDashboardFilters,
   summaryForMode,
 } from "../js/api.js";
-import { formatQuoteMagnitude, formatWinRate } from "../js/format.js";
-import { sampleSummary, sampleTrades } from "../js/sample-data.js";
+import {
+  GLOSSARY,
+  brasiliaDayKey,
+  commitUrl,
+  describeDay,
+  describeOpenPosition,
+  describeTrade,
+  deriveOpenPositions,
+  entryOrderForTrade,
+  isInstanceOnline,
+  shortCommit,
+} from "../js/explain.js";
+import { formatAgo, formatDuration, formatQuoteMagnitude, formatTime, formatWinRate } from "../js/format.js";
+import { sampleOrders, sampleStatus, sampleSummary, sampleTrades } from "../js/sample-data.js";
 
 describe("ordens", () => {
   it("não carrega ganho nem perda, mesmo se o JSON trouxer pnl", () => {
@@ -89,12 +105,13 @@ describe("totais por modo", () => {
   it("não mistura dry_run, testnet e live, e ignora trade zero", () => {
     const trades = sampleTrades().map(normalizeTrade);
     const dry = deriveSummary(trades.filter((trade) => trade.mode === "dry_run"));
-    assert.equal(dry.gainsQuote, 10);
-    assert.equal(dry.lossesQuote, 4);
-    assert.equal(dry.netQuote, 6);
-    assert.equal(dry.closedTrades, 3);
-    assert.equal(dry.winningTrades, 1);
-    assert.equal(dry.losingTrades, 1);
+    const solPnl = (57.4 - 57) * (50 / 57);
+    assert.ok(Math.abs(dry.gainsQuote - (10 + solPnl)) < 1e-9);
+    assert.ok(Math.abs(dry.lossesQuote - 4.45) < 1e-9);
+    assert.ok(Math.abs(dry.netQuote - (10 + solPnl - 4.45)) < 1e-9);
+    assert.equal(dry.closedTrades, 5);
+    assert.equal(dry.winningTrades, 2);
+    assert.equal(dry.losingTrades, 2);
     assert.equal(dry.winRate, 0.5);
 
     for (const mode of ["dry_run", "testnet", "live"]) {
@@ -286,6 +303,317 @@ describe("filtros aceitos pela API", () => {
     assert.match(result.errors.orders.message, /não aceitou o filtro/i);
     assert.match(result.errors.orders.message, /Filtro symbol inválido/);
     assert.equal(result.errors.orders.status, 400);
+  });
+});
+
+describe("frase do trade", () => {
+  const orders = sampleOrders().map(normalizeOrder);
+  const trades = sampleTrades().map(normalizeTrade);
+
+  it("conta o stop do ETH em uma frase, com duração e os dois percentuais", () => {
+    const trade = trades.find((item) => item.id === "exemplo-trade-eth-stop");
+    const story = describeTrade(trade, entryOrderForTrade(orders, trade));
+    assert.equal(
+      story.lead,
+      "Apostou na alta do ETH (comprado/long) a 1.455,40 e saiu a 1.443,76 porque bateu o stop (a proteção contra perda).",
+    );
+    assert.equal(story.resultQuote, "−0,45 USDT");
+    assert.equal(story.resultPercent, "−0,90%");
+    assert.equal(story.duration, "Durou 1h50.");
+    assert.match(story.priceMove, /−0,80%/);
+    assert.match(story.feeNote, /taxa estimada/);
+    assert.equal(story.tone, "negative");
+  });
+
+  it("explica o short como aposta na queda e não usa ordem que não seja entrada para a duração", () => {
+    const short = trades.find((item) => item.id === "exemplo-trade-2");
+    const story = describeTrade(short, entryOrderForTrade(orders, short));
+    assert.match(story.lead, /Apostou na queda do BTC \(vendido\/short\)/);
+    assert.match(story.lead, /zerou na hora/);
+
+    const live = trades.find((item) => item.id === "exemplo-trade-5");
+    assert.equal(entryOrderForTrade(orders, live), null);
+    assert.equal(describeTrade(live, entryOrderForTrade(orders, live)).duration, null);
+  });
+
+  it("mede 1h50 e omite duração negativa", () => {
+    assert.equal(formatDuration(110 * 60 * 1000), "1h50");
+    assert.equal(formatDuration(20 * 1000), "menos de 1 min");
+    assert.equal(formatDuration(-1), null);
+  });
+});
+
+describe("posições abertas", () => {
+  const orders = sampleOrders().map(normalizeOrder);
+  const trades = sampleTrades().map(normalizeTrade);
+
+  it("mostra a entrada sem saída, com stop e alvo, e esconde a que já fechou", () => {
+    const open = deriveOpenPositions(orders, trades);
+    assert.equal(open.length, 1);
+    assert.equal(open[0].symbol, "ETHUSDT");
+    assert.equal(open[0].clientOrderId, undefined);
+    assert.equal(open[0].entry.clientOrderId, "exemplo-aberta-entrada");
+    const story = describeOpenPosition(open[0]);
+    assert.match(story.lead, /Está comprado em ETH \(apostou na alta\)/);
+    assert.match(story.lead, /14:20/);
+    assert.match(story.lead, /horário de Brasília/);
+    assert.match(story.lead, /1\.442,00/);
+    assert.match(story.stopSentence, /1\.427,58/);
+    assert.match(story.stopSentence, /1,00% abaixo da entrada/);
+    assert.match(story.targetSentence, /1\.470,84/);
+    assert.match(story.targetSentence, /2,00% acima da entrada/);
+  });
+
+  it("não trata o stop colocado junto da entrada como saída, e fecha se houver exit ou trade", () => {
+    const entry = normalizeOrder({
+      type: "order",
+      role: "entry",
+      mode: "dry_run",
+      market: "futures",
+      symbol: "SOLUSDT",
+      strategy: "rsi",
+      position_side: "short",
+      status: "SIMULATED",
+      price: 57,
+      quantity: 1,
+      occurred_at: "2026-12-11T12:00:00Z",
+      client_order_id: "ent-1",
+    });
+    const stop = normalizeOrder({
+      type: "order",
+      role: "stop",
+      mode: "dry_run",
+      market: "futures",
+      symbol: "SOLUSDT",
+      strategy: "rsi",
+      position_side: "short",
+      status: "SIMULATED",
+      price: 57,
+      stop_price: 58,
+      occurred_at: "2026-12-11T12:00:01Z",
+      client_order_id: "stp-1",
+    });
+    assert.equal(deriveOpenPositions([entry, stop], []).length, 1);
+    const story = describeOpenPosition(deriveOpenPositions([entry, stop], [])[0]);
+    assert.match(story.lead, /apostou na queda/);
+    assert.match(story.stopSentence, /acima da entrada/);
+
+    const exit = normalizeOrder({
+      type: "order",
+      role: "exit",
+      mode: "dry_run",
+      market: "futures",
+      symbol: "SOLUSDT",
+      strategy: "rsi",
+      position_side: "short",
+      status: "SIMULATED",
+      price: 56,
+      occurred_at: "2026-12-11T13:00:00Z",
+      client_order_id: "sai-1",
+    });
+    assert.equal(deriveOpenPositions([entry, stop, exit], []).length, 0);
+
+    const closed = normalizeTrade({
+      type: "trade",
+      mode: "dry_run",
+      market: "futures",
+      symbol: "SOLUSDT",
+      strategy: "rsi",
+      position_side: "short",
+      entry_client_order_id: "ent-1",
+      pnl_quote: 1,
+      occurred_at: "2026-12-11T13:00:00Z",
+    });
+    assert.equal(deriveOpenPositions([entry, stop], [closed]).length, 0);
+
+    const rejected = normalizeOrder({
+      type: "order",
+      role: "entry",
+      mode: "dry_run",
+      market: "futures",
+      symbol: "SOLUSDT",
+      strategy: "rsi",
+      position_side: "short",
+      status: "rejected",
+      price: 57,
+      occurred_at: "2026-12-11T12:30:00Z",
+      client_order_id: "ent-2",
+    });
+    assert.equal(deriveOpenPositions([rejected], []).length, 0);
+  });
+});
+
+describe("resumo do dia", () => {
+  it("separa o dia de Brasília e aponta o stop como maior peso", () => {
+    const trades = sampleTrades().map(normalizeTrade).filter((trade) => trade.mode === "dry_run");
+    const story = describeDay(trades, {
+      now: new Date("2026-12-11T18:00:00Z"),
+      scope: "today",
+      modeLabel: "simulado",
+    });
+    assert.match(story.lead, /Hoje, no modo simulado, o bot fechou 2 operações: 1 deu lucro e 1 deu prejuízo/);
+    assert.match(story.weight, /stop \(a proteção contra perda\)/);
+    assert.match(story.pairs.join(" "), /ETH/);
+    assert.match(story.pairs.join(" "), /SOL/);
+    assert.equal(story.hours[11].count, 1);
+    assert.equal(story.hours[13].count, 1);
+    assert.equal(story.hours[10].count, 0);
+    assert.equal(brasiliaDayKey(new Date("2026-12-11T02:30:00Z")), "2026-12-10");
+    assert.equal(brasiliaDayKey(new Date("2026-12-11T03:30:00Z")), "2026-12-11");
+  });
+});
+
+describe("status e horário", () => {
+  it("formata horário de Brasília e o visto por último", () => {
+    assert.match(formatTime(new Date("2026-12-11T17:10:00Z")), /14:10/);
+    assert.match(formatTime(new Date("2026-12-11T17:10:00Z")), /11\/12\/2026/);
+    const now = new Date("2026-12-11T18:00:40Z");
+    assert.equal(formatAgo(new Date("2026-12-11T18:00:00Z"), now), "há 40 s");
+  });
+
+  it("confia no online da API e, se faltar, usa os 3 minutos", () => {
+    const now = new Date("2026-12-11T18:00:00Z");
+    const recent = normalizeInstance({ last_seen: "2026-12-11T17:59:20Z", instance: "mac-mini" });
+    const stale = normalizeInstance({ last_seen: "2026-12-11T17:00:00Z" });
+    const forced = normalizeInstance({ last_seen: "2026-12-11T17:59:20Z", online: false });
+    assert.equal(recent.online, null);
+    assert.equal(isInstanceOnline(recent, now), true);
+    assert.equal(isInstanceOnline(stale, now), false);
+    assert.equal(isInstanceOnline(forced, now), false);
+    assert.equal(shortCommit(sampleStatus(now).instances[0].commit), "a1b2c3d");
+    assert.equal(commitUrl("a1b2c3d4e5f67890"), "https://github.com/lccoronel/bnc-trd/commit/a1b2c3d4e5f67890");
+    assert.equal(commitUrl("main"), "");
+  });
+
+  it("não derruba ordens nem trades se o status vier 404 ou vazio", async () => {
+    const missing = await fetchDashboard(
+      "https://bnc-trd-api.vercel.app",
+      {},
+      {
+        fetchImpl: async (url) => {
+          const href = String(url);
+          if (href.includes("/status")) return { ok: false, status: 404, json: async () => ({ error: "ausente" }) };
+          if (href.includes("/orders")) return json({ orders: [{ type: "order", role: "entry", event_id: "o", mode: "live" }] });
+          if (href.includes("/trades")) return json({ trades: [] });
+          return json({ gains_quote: 1, losses_quote: 0, net_quote: 1 });
+        },
+      },
+    );
+    assert.equal(missing.status, null);
+    assert.equal(missing.statusError.status, 404);
+    assert.equal(missing.orders.length, 1);
+    assert.equal(missing.errors.orders, null);
+
+    const empty = await fetchDashboard(
+      "https://bnc-trd-api.vercel.app",
+      {},
+      {
+        fetchImpl: async (url) => {
+          if (String(url).includes("/status")) return json({ instances: [], server_time: "2026-12-11T18:00:00Z" });
+          if (String(url).includes("/orders")) return json({ orders: [] });
+          if (String(url).includes("/trades")) return json({ trades: [] });
+          return json({ gains_quote: 0, losses_quote: 0, net_quote: 0 });
+        },
+      },
+    );
+    assert.equal(empty.statusError, null);
+    assert.deepEqual(normalizeStatus(empty.status ? { instances: empty.status.instances } : {}).instances, []);
+    assert.equal(empty.status.instances.length, 0);
+  });
+});
+
+describe("erro de rede", () => {
+  it("tenta uma vez de novo e não culpa CORS", async () => {
+    let tradesCalls = 0;
+    const result = await fetchDashboard(
+      "https://bnc-trd-api.vercel.app",
+      {},
+      {
+        fetchImpl: async (url) => {
+          const href = String(url);
+          if (href.includes("/trades")) {
+            tradesCalls += 1;
+            throw new TypeError("Failed to fetch");
+          }
+          if (href.includes("/orders")) return json({ orders: [] });
+          if (href.includes("/status")) return json({ instances: [] });
+          return json({ gains_quote: 0, losses_quote: 0, net_quote: 0 });
+        },
+      },
+    );
+    assert.equal(tradesCalls, 2);
+    assert.match(result.errors.trades.message, /Trades \(GET \/api\/v1\/trades\)/);
+    assert.match(result.errors.trades.message, /antes de uma resposta HTTP/);
+    assert.doesNotMatch(result.errors.trades.message, /CORS/);
+    assert.equal(result.errors.trades.kind, "network");
+    assert.equal(result.errors.orders, null);
+  });
+
+  it("não repete quando a API responde HTTP e diz qual caminho", async () => {
+    let tradesCalls = 0;
+    const result = await fetchDashboard(
+      "https://bnc-trd-api.vercel.app",
+      {},
+      {
+        fetchImpl: async (url) => {
+          const href = String(url);
+          if (href.includes("/trades")) {
+            tradesCalls += 1;
+            return { ok: false, status: 500, json: async () => ({}) };
+          }
+          if (href.includes("/orders")) return json({ orders: [] });
+          if (href.includes("/status")) return json({ instances: [] });
+          return json({ gains_quote: 0, losses_quote: 0, net_quote: 0 });
+        },
+      },
+    );
+    assert.equal(tradesCalls, 1);
+    assert.match(result.errors.trades.message, /erro 500/);
+    assert.match(result.errors.trades.message, /Trades \(GET \/api\/v1\/trades\)/);
+    assert.doesNotMatch(result.errors.trades.message, /conexão falhou/);
+    assert.equal(result.errors.trades.kind, "http");
+  });
+
+  it("escolhe o ticker público sem login", () => {
+    assert.match(publicTickerUrl("ETHUSDT", "futures", "dry_run"), /fapi\.binance\.com\/fapi\/v1\/ticker\/price\?symbol=ETHUSDT/);
+    assert.match(publicTickerUrl("btcusdt", "spot", "live"), /api\.binance\.com\/api\/v3\/ticker\/price\?symbol=BTCUSDT/);
+    assert.match(publicTickerUrl("ETHUSDT", "futures", "testnet"), /testnet\.binancefuture\.com/);
+    assert.equal(publicTickerUrl("btc", "spot", "live"), "");
+  });
+});
+
+describe("glossário e API de exemplo", () => {
+  it("explica os termos que o Lucas encontra na tela", () => {
+    const blob = GLOSSARY.map((item) => `${item.term} ${item.text}`).join("\n");
+    for (const word of ["Long", "Short", "Spot", "Futuros", "Alavancagem", "Stop", "Take profit", "Sinal", "ATR", "Vela", "RSI", "médias", "dry_run", "Taxa"]) {
+      assert.match(blob, new RegExp(word, "i"));
+    }
+  });
+
+  it("serve status de exemplo e lista vazia", async () => {
+    const server = createExampleApi();
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address();
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/api/v1/status`);
+      const body = await response.json();
+      assert.equal(response.status, 200);
+      assert.equal(body.instances[0].instance, "mac-mini");
+      assert.equal(body.instances[0].online, true);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+
+    const emptyServer = createExampleApi({ empty: true });
+    await new Promise((resolve) => emptyServer.listen(0, "127.0.0.1", resolve));
+    const emptyPort = emptyServer.address().port;
+    try {
+      const response = await fetch(`http://127.0.0.1:${emptyPort}/api/v1/status`);
+      const body = await response.json();
+      assert.deepEqual(body.instances, []);
+    } finally {
+      await new Promise((resolve) => emptyServer.close(resolve));
+    }
   });
 });
 

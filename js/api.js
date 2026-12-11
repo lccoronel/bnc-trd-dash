@@ -12,6 +12,7 @@ export const ENDPOINTS = {
   orders: "/api/v1/orders",
   trades: "/api/v1/trades",
   summary: "/api/v1/summary",
+  status: "/api/v1/status",
 };
 
 /** Modos do bot. Os totais nunca somam um com o outro. */
@@ -34,6 +35,7 @@ export class ApiError extends Error {
     this.name = "ApiError";
     this.status = details.status ?? null;
     this.url = details.url ?? "";
+    this.kind = details.kind ?? (details.status == null ? "network" : "http");
   }
 }
 
@@ -492,25 +494,59 @@ export function sortByNewest(records) {
   });
 }
 
+const SUMMARY_MODE_PT = {
+  dry_run: "simulado",
+  testnet: "testnet",
+  live: "ao vivo",
+};
+
+function endpointWhere(url) {
+  let parsed;
+  try {
+    parsed = new URL(String(url));
+  } catch {
+    return { name: "a API", path: String(url || "") };
+  }
+  const path = parsed.pathname || "/";
+  if (path.endsWith("/orders")) return { name: "Ordens", path };
+  if (path.endsWith("/trades")) return { name: "Trades", path };
+  if (path.endsWith("/status")) return { name: "Status do bot", path };
+  if (path.endsWith("/summary")) {
+    const mode = parsed.searchParams.get("mode");
+    const label = SUMMARY_MODE_PT[mode] || mode;
+    return { name: label ? `Totais ${label}` : "Totais", path };
+  }
+  return { name: "a API", path };
+}
+
 function httpError(status, url, detail) {
+  const where = endpointWhere(url);
+  const place = `${where.name} (GET ${where.path})`;
   if (status === 400) {
-    const friendly =
-      "A API não aceitou o filtro. O par precisa estar completo, como BTCUSDT, o mercado só pode ser spot ou futuros, e a estratégia tem de ser um nome conhecido.";
-    return new ApiError(detail ? `${friendly} (${detail})` : friendly, { status, url });
+    const friendly = `Em ${place}, a API não aceitou o filtro. O par precisa estar completo, como BTCUSDT, o mercado só pode ser spot ou futuros, e a estratégia tem de ser um nome conhecido.`;
+    return new ApiError(detail ? `${friendly} (${detail})` : friendly, { status, url, kind: "http" });
   }
   if (status === 404) {
     return new ApiError(
-      "A API não encontrou esse caminho (404). Confira a URL base, sem o sufixo /api/v1.",
-      { status, url },
+      `A API não encontrou ${place}: erro 404. Confira a URL base, sem o sufixo /api/v1.`,
+      { status, url, kind: "http" },
     );
   }
   if (status === 401 || status === 403) {
     return new ApiError(
-      "A API recusou a leitura. Este painel não envia token; o acesso de leitura precisa estar liberado.",
-      { status, url },
+      `A API recusou a leitura de ${place}. Este painel não envia token; o acesso de leitura precisa estar liberado.`,
+      { status, url, kind: "http" },
     );
   }
-  return new ApiError(`A API respondeu com erro ${status}.`, { status, url });
+  return new ApiError(`A API respondeu com erro ${status} em ${place}.`, { status, url, kind: "http" });
+}
+
+function networkError(url) {
+  const where = endpointWhere(url);
+  return new ApiError(
+    `Não deu para obter ${where.name} (GET ${where.path}). A conexão falhou antes de uma resposta HTTP. Confira a rede e o endereço. Não é um erro que a API tenha respondido.`,
+    { url: String(url), kind: "network" },
+  );
 }
 
 async function errorDetail(response) {
@@ -523,43 +559,114 @@ async function errorDetail(response) {
   return "";
 }
 
+/**
+ * Uma falha de rede (sem resposta HTTP) tenta de novo uma vez.
+ * Erro HTTP não repete: a API já respondeu.
+ */
 async function fetchJson(url, fetchImpl, signal) {
-  try {
-    const response = await fetchImpl(url, {
-      method: "GET",
-      headers: { Accept: "application/json" },
-      credentials: "omit",
-      cache: "no-store",
-      signal,
-    });
-
-    if (!response.ok) {
-      const detail = await errorDetail(response);
-      return { ok: false, error: httpError(response.status, String(url), detail) };
-    }
-
+  let failedNetwork = false;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      const payload = await response.json();
-      return { ok: true, payload };
-    } catch {
-      return {
-        ok: false,
-        error: new ApiError("A API respondeu, mas o conteúdo não é JSON.", {
-          status: response.status,
-          url: String(url),
-        }),
-      };
+      const response = await fetchImpl(url, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        credentials: "omit",
+        cache: "no-store",
+        signal,
+      });
+
+      if (!response.ok) {
+        const detail = await errorDetail(response);
+        return { ok: false, error: httpError(response.status, String(url), detail) };
+      }
+
+      try {
+        const payload = await response.json();
+        return { ok: true, payload };
+      } catch {
+        const where = endpointWhere(url);
+        return {
+          ok: false,
+          error: new ApiError(
+            `A API respondeu em ${where.name} (GET ${where.path}), mas o conteúdo não é JSON.`,
+            { status: response.status, url: String(url), kind: "http" },
+          ),
+        };
+      }
+    } catch (error) {
+      if (error?.name === "AbortError") throw error;
+      failedNetwork = true;
+      if (attempt === 0 && !signal?.aborted) continue;
+      break;
     }
-  } catch (error) {
-    if (error?.name === "AbortError") throw error;
-    return {
-      ok: false,
-      error: new ApiError(
-        "Não foi possível conectar à API. Confira o endereço. Se ela estiver no ar, precisa liberar este site (CORS).",
-        { url: String(url) },
-      ),
-    };
   }
+  if (failedNetwork) return { ok: false, error: networkError(url) };
+  return { ok: false, error: networkError(url) };
+}
+
+/** Preço público da Binance, sem login. Testnet usa a rede de testes. */
+export function publicTickerUrl(symbol, market, mode) {
+  const sym = normalizeSymbolInput(symbol);
+  if (!SYMBOL_PATTERN.test(sym)) return "";
+  const futures = String(market || "").trim().toLowerCase() === "futures";
+  const testnet = mode === "testnet";
+  if (testnet) {
+    const base = futures
+      ? "https://testnet.binancefuture.com/fapi/v1/ticker/price"
+      : "https://testnet.binance.vision/api/v3/ticker/price";
+    return `${base}?symbol=${encodeURIComponent(sym)}`;
+  }
+  const base = futures
+    ? "https://fapi.binance.com/fapi/v1/ticker/price"
+    : "https://api.binance.com/api/v3/ticker/price";
+  return `${base}?symbol=${encodeURIComponent(sym)}`;
+}
+
+export function markFromTicker(payload) {
+  return toNumber(payload?.price);
+}
+
+function textList(value) {
+  if (Array.isArray(value)) return value.map((item) => text(item).trim()).filter(Boolean);
+  if (typeof value === "string") {
+    return value
+      .split(/[,\s]+/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+  return [];
+}
+
+export function normalizeInstance(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const online = typeof raw.online === "boolean" ? raw.online : null;
+  return {
+    instance: text(raw.instance).trim(),
+    version: text(raw.version).trim(),
+    commit: text(raw.commit).trim(),
+    builtAt: parseTime(raw.built_at),
+    startedAt: parseTime(raw.started_at),
+    mode: effectiveMode(raw),
+    configSource: text(raw.config_source).trim(),
+    configName: text(raw.config_name).trim(),
+    symbols: textList(raw.symbols),
+    sentAt: parseTime(raw.sent_at),
+    lastSeen: parseTime(raw.last_seen ?? raw.sent_at),
+    online,
+    uptimeSeconds: toNumber(raw.uptime_seconds),
+  };
+}
+
+export function normalizeStatus(payload) {
+  const source = Array.isArray(payload?.instances)
+    ? payload.instances
+    : Array.isArray(payload?.data?.instances)
+      ? payload.data.instances
+      : [];
+  return {
+    serverTime: parseTime(payload?.server_time ?? payload?.data?.server_time),
+    instances: source.map(normalizeInstance).filter(Boolean),
+  };
 }
 
 export function modesForTotals(filters = {}) {
@@ -614,10 +721,12 @@ export async function fetchDashboard(baseUrl, filters = {}, options = {}) {
   const modes = modesForTotals(query);
   const ordersUrl = buildEndpointUrl(baseUrl, ENDPOINTS.orders, query);
   const tradesUrl = buildEndpointUrl(baseUrl, ENDPOINTS.trades, query);
+  const statusUrl = buildEndpointUrl(baseUrl, ENDPOINTS.status, {});
 
-  const [ordersOutcome, tradesOutcome, ...summaryOutcomes] = await Promise.all([
+  const [ordersOutcome, tradesOutcome, statusOutcome, ...summaryOutcomes] = await Promise.all([
     fetchJson(ordersUrl, fetchImpl, signal),
     fetchJson(tradesUrl, fetchImpl, signal),
+    fetchJson(statusUrl, fetchImpl, signal),
     ...modes.map(async (mode) => {
       const url = buildEndpointUrl(baseUrl, ENDPOINTS.summary, { ...query, mode });
       const outcome = await fetchJson(url, fetchImpl, signal);
@@ -639,7 +748,7 @@ export async function fetchDashboard(baseUrl, filters = {}, options = {}) {
     summaries[mode] = summaryForMode(outcome.payload, mode);
   }
 
-  const example = [ordersOutcome, tradesOutcome, ...summaryOutcomes.map((item) => item.outcome)].some(
+  const example = [ordersOutcome, tradesOutcome, statusOutcome, ...summaryOutcomes.map((item) => item.outcome)].some(
     (outcome) => outcome.ok && isExamplePayload(outcome.payload),
   );
 
@@ -649,6 +758,8 @@ export async function fetchDashboard(baseUrl, filters = {}, options = {}) {
     orders: finishList(ordersOutcome, query, normalizeOrder),
     trades: finishList(tradesOutcome, query, normalizeTrade),
     summaries,
+    status: statusOutcome.ok ? normalizeStatus(statusOutcome.payload) : null,
+    statusError: statusOutcome.ok ? null : statusOutcome.error,
     localOnly: split.localOnly,
     apiFilters: query,
     display: split.display,
