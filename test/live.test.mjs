@@ -1,0 +1,341 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { after, before, describe, test } from "node:test";
+
+import { createExampleApi } from "../dev/example-api.mjs";
+import { INTERVALS, band, bandPosition, klineUrls, markersFor, parseKlines, planFor, sma } from "../js/chart-math.js";
+import { formatMoney, formatSignedPercent } from "../js/format.js";
+import {
+  assetOf,
+  brakeState,
+  fetchOverview,
+  fetchTimeline,
+  mergeTimeline,
+  newestTime,
+  normalizeOverview,
+  normalizeSignal,
+  normalizeTimelineItem,
+  quoteOf,
+  signalsFor,
+  staleness,
+  unrealized,
+} from "../js/live.js";
+import { sampleCandles, sampleLive } from "../js/sample-live.js";
+
+const T0 = new Date("2026-12-15T12:00:00Z");
+
+function order(id, at, extra = {}) {
+  return {
+    kind: "order",
+    id,
+    occurred_at: at,
+    symbol: "BTCBRL",
+    market: "spot",
+    mode: "dry_run",
+    order: { client_order_id: id, symbol: "BTCBRL", market: "spot", mode: "dry_run", role: "entry", side: "BUY", position_side: "long", status: "FILLED", price: "500000", quantity: "0.006", occurred_at: at, ...extra },
+  };
+}
+
+function trade(id, at, pnl) {
+  return {
+    kind: "trade",
+    id,
+    occurred_at: at,
+    symbol: "BTCBRL",
+    market: "spot",
+    mode: "dry_run",
+    trade: { symbol: "BTCBRL", market: "spot", mode: "dry_run", position_side: "long", entry_price: "500000", exit_price: "510000", quantity: "0.006", pnl_quote: String(pnl), close_reason: "signal", occurred_at: at },
+  };
+}
+
+describe("moedas e sinais", () => {
+  test("separa moeda e ativo do par", () => {
+    assert.equal(quoteOf("BTCBRL"), "BRL");
+    assert.equal(quoteOf("ETHUSDT"), "USDT");
+    assert.equal(assetOf("SOLBRL"), "SOL");
+    assert.equal(quoteOf("BRL"), "");
+  });
+
+  test("aceita só os três tipos de sinal e normaliza o par", () => {
+    assert.equal(normalizeSignal({ kind: "outro", id: "x" }), null);
+    const s = normalizeSignal({ kind: "Regime", signal_id: "r1", occurred_at: T0.toISOString(), symbol: "btcbrl", data: { state: "alta" } });
+    assert.equal(s.kind, "regime");
+    assert.equal(s.id, "r1");
+    assert.equal(s.symbol, "BTCBRL");
+    assert.deepEqual(s.data, { state: "alta" });
+    assert.deepEqual(normalizeSignal({ kind: "cdi", data: [1, 2] }).data, {});
+  });
+
+  test("o sinal do par vence o sinal geral, e o mais novo vence o mais antigo", () => {
+    const geral = normalizeSignal({ kind: "news_brake", id: "g", occurred_at: "2026-12-15T13:00:00Z", data: { action: "alert" } });
+    const doPar = normalizeSignal({ kind: "news_brake", id: "p", occurred_at: "2026-12-15T10:00:00Z", symbol: "BTCBRL", data: { action: "block" } });
+    const antigo = normalizeSignal({ kind: "regime", id: "r1", occurred_at: "2026-12-14T00:00:00Z", symbol: "BTCBRL", data: { state: "queda" } });
+    const novo = normalizeSignal({ kind: "regime", id: "r2", occurred_at: "2026-12-15T00:00:00Z", symbol: "BTCBRL", data: { state: "alta" } });
+    const outro = normalizeSignal({ kind: "cdi", id: "c", occurred_at: "2026-12-15T00:00:00Z", symbol: "ETHBRL", data: {} });
+    const got = signalsFor([geral, doPar, antigo, novo, outro], "BTCBRL");
+    assert.equal(got.news_brake.id, "p");
+    assert.equal(got.regime.id, "r2");
+    assert.equal(got.cdi, undefined);
+    assert.equal(signalsFor([geral], "SOLBRL").news_brake.id, "g");
+  });
+
+  test("freio: bloqueio de verdade, só registro, alerta e liberado", () => {
+    const sig = (data) => normalizeSignal({ kind: "news_brake", id: "f", occurred_at: T0.toISOString(), data });
+    const later = new Date(T0.getTime() + 86_400_000).toISOString();
+    assert.equal(brakeState(null).state, "none");
+    assert.equal(brakeState(sig({ action: "block", enforced: true, until: later }), T0).state, "blocking");
+    assert.equal(brakeState(sig({ action: "block", enforced: false }), T0).state, "would_block");
+    assert.equal(brakeState(sig({ action: "alert" }), T0).state, "alert");
+    assert.equal(brakeState(sig({ action: "release" }), T0).state, "released");
+    assert.equal(brakeState(sig({ action: "block", enforced: true, until: "2026-12-01T00:00:00Z" }), T0).state, "released");
+  });
+
+  test("resultado aberto de comprado e de vendido", () => {
+    assert.deepEqual(unrealized({ quantity: 2, entryPrice: 100, positionSide: "long" }, 110), { value: 20, pct: 10 });
+    const short = unrealized({ quantity: 2, entryPrice: 100, positionSide: "short" }, 110);
+    assert.equal(short.value, -20);
+    assert.equal(short.pct, -10);
+    assert.equal(unrealized({ quantity: 2, entryPrice: 100 }, null), null);
+  });
+
+  test("posição antiga: aberta antes do último início ou fora dos pares atuais", () => {
+    const inst = { startedAt: new Date("2026-12-14T00:00:00Z"), symbols: ["BTCBRL"] };
+    assert.equal(staleness({ symbol: "BTCBRL", since: new Date("2026-12-13T00:00:00Z"), mode: "dry_run" }, inst), "restarted");
+    assert.equal(staleness({ symbol: "BTCBRL", since: new Date("2026-12-13T00:00:00Z"), mode: "live" }, inst), "restarted_check_exchange");
+    assert.equal(staleness({ symbol: "DOGEBRL", since: new Date("2026-12-15T00:00:00Z") }, inst), "symbol_not_configured");
+    assert.equal(staleness({ symbol: "BTCBRL", since: new Date("2026-12-15T00:00:00Z") }, inst), "");
+    assert.equal(staleness({ symbol: "BTCBRL" }, null), "");
+  });
+});
+
+describe("visão geral e linha do tempo", () => {
+  test("lê a visão geral da API e não quebra com campos faltando", () => {
+    const empty = normalizeOverview({});
+    assert.equal(empty.mode, "dry_run");
+    assert.equal(empty.online, false);
+    assert.deepEqual(empty.positions, []);
+    assert.equal(empty.totals.net, 0);
+    assert.equal(empty.totals.winRate, null);
+
+    const ov = normalizeOverview({
+      mode: "dry_run",
+      online: true,
+      totals: { net_quote: "12.5", closed_trades: 2, winning_trades: 1, losing_trades: 1, gains_quote: "20", losses_quote: "-7.5", win_rate: 0.5 },
+      positions: [{ symbol: "BTCBRL", market: "spot", position_side: "LONG", quantity: "0.006", entry_price: "500000", opened_at: T0.toISOString(), stale: true, stale_reason: "restarted" }],
+      equity: [{ t: T0.toISOString(), symbol: "BTCBRL", pnl_quote: "12.5", cum_quote: "12.5" }],
+      signals: [{ kind: "cdi", id: "c1", occurred_at: T0.toISOString(), symbol: "BTCBRL", data: { accrued_quote: "1.2" } }, { kind: "lixo" }],
+    });
+    assert.equal(ov.online, true);
+    assert.equal(ov.totals.net, 12.5);
+    assert.equal(ov.positions[0].positionSide, "long");
+    assert.equal(ov.positions[0].stale, true);
+    assert.equal(ov.positions[0].since.getTime(), T0.getTime());
+    assert.equal(ov.equity[0].cum, 12.5);
+    assert.equal(ov.signals.length, 1);
+  });
+
+  test("itens da linha do tempo: ordem, trade, sinal e lixo", () => {
+    const o = normalizeTimelineItem(order("o1", T0.toISOString()));
+    assert.equal(o.record.role, "entry");
+    assert.equal(o.record.price, 500000);
+    const t = normalizeTimelineItem(trade("t1", T0.toISOString(), 60));
+    assert.equal(t.record.pnlQuote, 60);
+    const s = normalizeTimelineItem({ kind: "regime", id: "r1", occurred_at: T0.toISOString(), symbol: "BTCBRL", data: { state: "alta" } });
+    assert.equal(s.signal.data.state, "alta");
+    assert.equal(normalizeTimelineItem({ kind: "order", id: "x" }), null);
+    assert.equal(normalizeTimelineItem({ kind: "desconhecido", id: "x", occurred_at: T0.toISOString() }), null);
+  });
+
+  test("junta páginas sem repetir, do mais novo para o mais antigo, e respeita o limite", () => {
+    const a = normalizeTimelineItem(order("a", "2026-12-15T10:00:00Z"));
+    const b = normalizeTimelineItem(order("b", "2026-12-15T11:00:00Z"));
+    const b2 = normalizeTimelineItem(order("b", "2026-12-15T11:00:00Z", { status: "CANCELED" }));
+    const c = normalizeTimelineItem(order("c", "2026-12-15T11:00:00Z"));
+    const merged = mergeTimeline([a, b], [b2, c]);
+    assert.deepEqual(merged.map((i) => i.id), ["c", "b", "a"]);
+    assert.equal(merged[1].record.status, "CANCELED");
+    assert.deepEqual(mergeTimeline([a, b], [c], 2).map((i) => i.id), ["c", "b"]);
+    assert.equal(newestTime(merged).toISOString(), "2026-12-15T11:00:00.000Z");
+    assert.equal(newestTime([]), null);
+  });
+
+  test("os dados de exemplo passam pelas mesmas regras da tela", () => {
+    const sample = sampleLive(T0);
+    const ov = normalizeOverview(sample.overview);
+    const items = sample.timeline.items.map(normalizeTimelineItem);
+    assert.ok(items.every(Boolean));
+    assert.deepEqual(ov.pairs.map((p) => p.symbol).sort(), ["BTCBRL", "ETHBRL", "SOLBRL"]);
+    assert.ok(ov.signals.some((s) => s.kind === "regime"));
+    assert.ok(ov.signals.some((s) => s.kind === "news_brake"));
+    assert.ok(ov.signals.some((s) => s.kind === "cdi"));
+    const trades = items.filter((i) => i.kind === "trade");
+    const net = trades.reduce((sum, i) => sum + i.record.pnlQuote, 0);
+    assert.ok(Math.abs(net - ov.totals.net) < 0.01, `soma ${net} e total ${ov.totals.net}`);
+    assert.equal(ov.totals.closed, trades.length);
+  });
+});
+
+describe("gráfico: velas, média e banda", () => {
+  const candles = (closes) => closes.map((close, i) => ({ time: i * 86400, open: close, high: close, low: close, close, closed: true }));
+
+  test("média só com velas fechadas", () => {
+    const list = candles([1, 2, 3, 4, 5]);
+    list.push({ time: 5 * 86400, open: 100, high: 100, low: 100, close: 100, closed: false });
+    const ma = sma(list, 3);
+    assert.deepEqual(ma.map((p) => p.value), [2, 3, 4]);
+    assert.equal(ma.at(-1).time, 4 * 86400);
+    assert.deepEqual(sma(candles([1, 2]), 3), []);
+  });
+
+  test("banda e zona do preço", () => {
+    const b = band([{ time: 0, value: 100 }], 2);
+    assert.equal(b.upper[0].value, 102);
+    assert.equal(b.lower[0].value, 98);
+    assert.equal(bandPosition(103, 100, 2).zone, "buy_zone");
+    assert.equal(bandPosition(97, 100, 2).zone, "sell_zone");
+    assert.equal(bandPosition(101, 100, 2).zone, "inside");
+    assert.equal(bandPosition(101, 100, 2).distancePct, 1);
+    assert.equal(bandPosition(NaN, 100, 2), null);
+  });
+
+  test("plano aprovado por moeda, com o sinal do bot por cima", () => {
+    assert.deepEqual(planFor("BTCBRL"), { period: 100, bandPct: 2, fromBot: false });
+    assert.equal(planFor("SOLBRL").period, 200);
+    assert.equal(planFor("DOGEBRL").period, 100);
+    const sig = { data: { strategy_ma_period: 150, band_pct: 3 } };
+    assert.deepEqual(planFor("BTCBRL", sig), { period: 150, bandPct: 3, fromBot: true });
+    assert.equal(planFor("BTCBRL", { data: { strategy_ma_period: -1 } }).period, 100);
+  });
+
+  test("futuros tentam a rota de futuros antes do spot", () => {
+    const fut = klineUrls("ethusdt", "futures", "1h", 2000);
+    assert.equal(fut.length, 2);
+    assert.match(fut[0].url, /^https:\/\/fapi\.binance\.com\/fapi\/v1\/klines\?symbol=ETHUSDT&interval=1h&limit=1500$/);
+    assert.match(fut[1].url, /^https:\/\/data-api\.binance\.vision\/api\/v3\/klines\?symbol=ETHUSDT&interval=1h&limit=1000$/);
+    assert.equal(klineUrls("BTCBRL", "spot", "1d", 400).length, 1);
+    assert.deepEqual(INTERVALS.map((i) => i.id), ["5m", "1h", "4h", "1d"]);
+  });
+
+  test("lê as velas da Binance e marca a vela ainda aberta", () => {
+    const now = 1_000_000;
+    const parsed = parseKlines(
+      [
+        [120000, "2", "3", "1", "2.5", "10", 179999],
+        [60000, "1", "2", "0.5", "1.5", "10", 119999],
+        [1200000, "3", "4", "2", "3.5", "10", 1259999],
+        ["lixo"],
+      ],
+      now,
+    );
+    assert.deepEqual(parsed.map((c) => c.time), [60, 120, 1200]);
+    assert.equal(parsed[0].close, 1.5);
+    assert.equal(parsed[2].closed, false);
+    assert.deepEqual(parseKlines({}), []);
+  });
+
+  test("marcadores: entrada aceita vira seta, trade vira bolinha, rejeitada some", () => {
+    const items = [
+      normalizeTimelineItem(order("o1", "2026-12-15T10:07:00Z")),
+      normalizeTimelineItem(order("o2", "2026-12-15T10:08:00Z", { status: "REJECTED" })),
+      normalizeTimelineItem(trade("t1", "2026-12-15T11:30:00Z", -5)),
+      normalizeTimelineItem({ ...order("o3", "2026-12-15T09:00:00Z"), symbol: "ETHBRL" }),
+    ];
+    const marks = markersFor(items, "BTCBRL", 3_600_000);
+    assert.equal(marks.length, 2);
+    assert.equal(marks[0].shape, "arrowUp");
+    assert.equal(marks[0].time, Date.parse("2026-12-15T10:00:00Z") / 1000);
+    assert.equal(marks[1].shape, "circle");
+    assert.equal(marks[1].text, "saída −");
+  });
+
+  test("velas de exemplo são determinísticas e têm a vela do dia aberta", () => {
+    const a = sampleCandles("BTCBRL", "1d", T0);
+    const b = sampleCandles("BTCBRL", "1d", T0);
+    assert.deepEqual(a, b);
+    assert.ok(a.length > 200);
+    assert.equal(a.at(-1).closed, false);
+    assert.ok(sampleCandles("SOLBRL", "5m", T0).length > 0);
+  });
+});
+
+describe("formatos de dinheiro", () => {
+  test("real com R$ e as outras moedas com o código", () => {
+    assert.equal(formatMoney(1234.5, "BRL"), "R$ 1.234,50");
+    assert.equal(formatMoney(-3, "BRL", { signed: true }), "−R$ 3,00");
+    assert.equal(formatMoney(3, "USDT", { signed: true }), "+3,00 USDT");
+    assert.equal(formatMoney(null, "BRL"), "—");
+    assert.equal(formatSignedPercent(-1.5), "−1,5%");
+  });
+});
+
+describe("API de exemplo com as rotas novas", () => {
+  let server;
+  let legacyServer;
+  let base;
+  let legacyBase;
+
+  before(async () => {
+    server = createExampleApi();
+    legacyServer = createExampleApi({ legacy: true });
+    await Promise.all([new Promise((r) => server.listen(0, "127.0.0.1", r)), new Promise((r) => legacyServer.listen(0, "127.0.0.1", r))]);
+    base = `http://127.0.0.1:${server.address().port}`;
+    legacyBase = `http://127.0.0.1:${legacyServer.address().port}`;
+  });
+
+  after(() => {
+    server.close();
+    legacyServer.close();
+  });
+
+  test("visão geral e linha do tempo paginada sem perder nem repetir", async () => {
+    const { overview, timeline } = await fetchOverview(base);
+    assert.equal(overview.source, "overview");
+    assert.equal(timeline, null);
+    assert.ok(overview.pairs.length >= 3);
+
+    const seen = [];
+    let page = await fetchTimeline(base, { limit: 7 });
+    seen.push(...page.items.map((i) => i.id));
+    while (page.nextBefore) {
+      page = await fetchTimeline(base, { limit: 7, before: page.nextBefore, beforeId: page.nextBeforeId });
+      seen.push(...page.items.map((i) => i.id));
+    }
+    const all = await fetchTimeline(base, { limit: 1000 });
+    assert.equal(new Set(seen).size, seen.length);
+    assert.deepEqual(seen, all.items.map((i) => i.id));
+
+    const onlyTrades = await fetchTimeline(base, { kinds: ["trade"], limit: 1000 });
+    assert.ok(onlyTrades.items.length > 0 && onlyTrades.items.every((i) => i.kind === "trade"));
+    const newer = await fetchTimeline(base, { after: all.items[2].occurredAt, limit: 1000 });
+    assert.ok(newer.items.every((i) => i.occurredAt > all.items[2].occurredAt));
+  });
+
+  test("API sem as rotas novas: monta a visão geral pelas rotas antigas", async () => {
+    const result = await fetchOverview(legacyBase);
+    assert.equal(result.overview.source, "legacy");
+    assert.ok(Array.isArray(result.timeline));
+    assert.ok(result.timeline.length > 0);
+    assert.ok(result.timeline.every((i) => i.kind === "order" || i.kind === "trade"));
+  });
+});
+
+describe("tela", () => {
+  test("a página tem os lugares que o código preenche", async () => {
+    const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
+    const app = await readFile(new URL("../js/app.js", import.meta.url), "utf8");
+    const ids = [...app.matchAll(/\$\("#([a-z-]+)"\)/g)].map((m) => m[1]);
+    assert.ok(ids.length > 20);
+    for (const id of ids) assert.match(html, new RegExp(`id="${id}"`), `falta #${id} no index.html`);
+    const icons = [...new Set([...app.matchAll(/"(i-[a-z]+)"/g)].map((m) => m[1]))];
+    for (const icon of icons) assert.match(html, new RegExp(`id="${icon}"`), `falta o ícone ${icon}`);
+  });
+
+  test("a biblioteca de gráficos vem com a licença e o crédito", async () => {
+    const lib = await readFile(new URL("../js/vendor/lightweight-charts.mjs", import.meta.url), "utf8");
+    const license = await readFile(new URL("../js/vendor/LICENSE-lightweight-charts.txt", import.meta.url), "utf8");
+    const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
+    assert.match(lib.slice(0, 600), /Apache License/);
+    assert.match(license, /Apache License/);
+    assert.match(html, /tradingview\.com/);
+  });
+});

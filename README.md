@@ -1,10 +1,10 @@
 # Painel de operações
 
-Site estático das ordens e dos trades fechados do bot na Binance. A página só lê a API no navegador. Não fala com o bot, não guarda histórico e não tem token de gravação.
+Site estático que mostra em tempo real o que o bot está fazendo na Binance: se está no ar, posições, resultado, gráficos, linha do tempo e trades. A página só lê a API no navegador. Não fala com o bot, não guarda histórico e não tem token de gravação.
 
 A API publicada é [bnc-trd-api](https://github.com/lccoronel/bnc-trd-api), em `https://bnc-trd-api.vercel.app`. O formato dos eventos está no contrato do bot, em [docs/api-relatorio.md](https://github.com/lccoronel/bnc-trd/blob/cursor/report-dashboard-events-152a/docs/api-relatorio.md) (pull request [bnc-trd#3](https://github.com/lccoronel/bnc-trd/pull/3)).
 
-O resultado é aproximado e não inclui taxa. Simulado (`dry_run`), testnet e ao vivo (`live`) aparecem separados: um modo não entra na soma do outro.
+O resultado é aproximado: a taxa só entra quando o bot manda a estimativa. Simulado (`dry_run`), testnet e ao vivo (`live`) nunca se misturam; o seletor de modo no topo escolhe qual ver (sem escolha, vale o modo do bot que falou por último).
 
 ## Configurar a URL da API
 
@@ -34,49 +34,38 @@ No topo da página, em **Conexão com a API**, cole outro endereço e toque em *
 
 `?api=https://outra-api` na URL da página. Vale para aquela visita e ganha do endereço salvo.
 
+## O que a tela mostra
+
+Tudo se atualiza sozinho a cada 15 segundos (o contador fica no topo; a busca para enquanto a aba está escondida). Itens novos na linha do tempo piscam ao chegar.
+
+- **Topo:** se o bot está no ar (heartbeat nos últimos 3 minutos), o modo, a versão com link para o commit, há quanto tempo roda, o último sinal de vida e a última ordem ou trade.
+- **Avisos:** bot parado, posição que talvez não exista mais (o bot reiniciou depois da entrada ou não negocia mais o par), freio de notícias bloqueando ou só registrando, erro de rede e modo compatível.
+- **Números do topo:** resultado fechado, resultado de hoje (Brasília), trades com a taxa de acerto, posições abertas com o resultado aberto e a última ordem ou trade.
+- **Um cartão por par:** preço e variação do dia, estado do mercado (alta, lateral, queda), freio de notícias, posição aberta com entrada, stop, quantidade e resultado aberto, onde o último fechamento diário está em relação à média longa e à banda de 2%, resultado fechado do par e CDI simulado do dinheiro parado. Onde o bot ainda não manda o dado, o cartão diz "aguardando o bot".
+- **Gráfico de preço** (5 min, 1 h, 4 h e 1 dia) com a média longa do plano (BTC e ETH 100 dias, SOL 200 dias), a banda de compra e venda, entradas e saídas marcadas, e linhas de entrada e stop da posição aberta. No diário a média e a banda são linhas; nos intervalos menores aparecem como linhas fixas do último fechamento diário. Um sinal `regime` com `strategy_ma_period` ou `band_pct` troca o período e a banda.
+- **Resultado acumulado** e **resultado por dia**, **por motivo de saída** e **por par**.
+- **Linha do tempo** com ordens, trades e sinais, agrupada por dia, com filtro e "Carregar mais antigos".
+- **Tabela de trades** ordenável por data, par, resultado, percentual e duração, com filtro por par.
+- **Glossário** com os termos da tela, incluindo média longa, banda, estado do mercado, ADX, freio de notícias e CDI simulado.
+
+As velas vêm da API pública da Binance, sem login. Nos futuros, se `fapi.binance.com` não responder, o gráfico usa as velas do spot do mesmo par e avisa na legenda.
+
 ## O que a tela pede à API
 
-- `GET /api/v1/orders`
-- `GET /api/v1/trades`
-- `GET /api/v1/summary`
-- `GET /api/v1/status`
+- `GET /api/v1/overview?mode=` — estado do bot, totais, hoje, posições abertas, pares, motivos, dias, curva de resultado e o último sinal de cada tipo por par.
+- `GET /api/v1/timeline?mode=&after=&before=&before_id=&kinds=&symbol=&limit=` — ordens, trades e sinais, do mais novo para o mais antigo. Na primeira carga vêm até 1000 itens; depois só o que chegou depois do item mais novo (`after`).
 
-Filtros: `mode` (`dry_run`, `testnet` ou `live`), `market` (`spot` ou `futures`), `symbol`, `strategy`, `from` e `to`. `from` e `to` vão em RFC3339, do começo ao fim do dia no fuso do navegador.
+As duas rotas estão no pull request da API ([bnc-trd-api#5](https://github.com/lccoronel/bnc-trd-api/pull/5)). Enquanto a API publicada não tiver `/overview` (resposta 404), o painel entra em **modo compatível**: busca `orders`, `trades`, `summary` e `status` como antes e monta a mesma tela, só sem os sinais. Assim o painel pode ir para o ar antes ou depois da API.
 
-A API responde 400 se o filtro for inválido. O painel não manda valor parcial:
+### Sinais que o bot ainda vai mandar
 
-- Mercado é uma lista: todos, spot ou futuros.
-- Par vai para a API só quando casa com `^[A-Z0-9]{5,20}$` (por exemplo `BTCUSDT`), já em maiúsculas. Enquanto está incompleto, a lista já carregada é filtrada nesta tela, sem novo pedido e sem erro.
-- Estratégia vai para a API só quando o texto é exatamente um nome já visto (como `ma_crossover`, `rsi` ou `breakout`). A API compara por igualdade. Um pedaço do nome filtra só a lista local.
-- Nesse recorte local, os totais continuam os da API. Uma nota avisa que eles não usam o texto incompleto. As listas trazem os 200 registros mais recentes.
+Estado do mercado, freio de notícias e CDI simulado chegam pela API como sinais (`POST /api/v1/signals`, com o mesmo token do bot). O formato está no README da API. Até o bot mandar, os lugares ficam com "aguardando o bot" e nada quebra.
 
-Com **Todos** selecionado, a lista pede ordens e trades sem `mode`. O resumo é pedido três vezes, uma para cada modo, para a soma não misturar simulado com real.
+- `regime`: `state` (`alta`, `lateral`, `queda`), `price`, `ma_long`, `ma_long_period`, `ma_slope_pct`, `adx` e, se quiser, `strategy_ma_period` e `band_pct`.
+- `news_brake`: `action` (`alert`, `block`, `release`), `enforced` (falso enquanto o freio só registra), `headline`, `source`, `target`, `value_usd`, `reason`, `until`. Sem `symbol`, vale para todos os pares. O freio só bloqueia compra nova.
+- `cdi`: `quote`, `idle_quote`, `yield_quote`, `accrued_quote`, `annual_rate_pct`. É uma conta à parte e não entra no resultado dos trades.
 
-O resumo de cada modo usa `gains_quote`, `losses_quote`, `net_quote` e, se a API mandar, `closed_trades`, `winning_trades`, `losing_trades` e `win_rate`. `win_rate` até 1 é fração (0,75 vira 75%). Acima de 1, já é percentual. Se o corpo vier em `by_mode` ou `modes`, o painel também entende. O ajuste fica em `js/api.js`.
-
-Listas podem ser um array ou vir em `orders`, `trades`, `items`, `results`, `records` ou `data`.
-
-Se a rede falhar antes de uma resposta HTTP, o painel tenta o mesmo caminho mais uma vez. A mensagem diz qual caminho foi (por exemplo `Trades (GET /api/v1/trades)`) e não trata isso como erro HTTP. Se a API responder 4xx ou 5xx, não há segunda tentativa: a mensagem traz o status e o caminho.
-
-### Em linguagem simples
-
-A tela continua com os totais separados por modo, aproximados e sem misturar simulado, testnet e ao vivo. Em volta disso:
-
-- Cada trade fechado vira uma frase: o lado (alta ou queda), os preços, o motivo da saída, o resultado em USDT, o percentual e a duração quando a ordem de entrada está na lista (`entry_client_order_id`).
-- **Posições abertas agora** sai das ordens: entrada sem trade e sem ordem de saída depois. O stop colocado junto da entrada é a proteção, não o fechamento. Se a Binance pública responder sem login (`api/v3/ticker/price` no spot, `fapi/v1/ticker/price` nos futuros), o card mostra o resultado ainda não realizado. Se o pedido falhar, o card segue sem esse número.
-- **Resumo do dia** conta lucro e prejuízo do dia no horário de Brasília, o que mais pesou, o recorte por par, o motivo da saída e uma faixa hora a hora. Com filtro de data, o texto fala do recorte em vez de "hoje".
-- **O que significa?** abre um glossário: long, short, spot, futuros, alavancagem, stop, take profit, sinal, ATR, vela, RSI, cruzamento de médias, simulado e taxa.
-- **Agora no Mac Mini** lê `GET /api/v1/status`. O corpo esperado é `{ "instances": [ { "instance", "version", "commit", "built_at", "started_at", "mode", "config_source", "config_name", "symbols", "sent_at", "last_seen", "online", "uptime_seconds" } ], "server_time" }`. `online` verdadeiro significa visto nos últimos 3 minutos. O commit curto aponta para `https://github.com/lccoronel/bnc-trd/commit/<commit>`. Se o caminho vier 404, der erro ou a lista vier vazia, a tela diz que a versão ainda não foi informada pelo bot e o resto segue normal.
-
-Todos os horários exibidos usam `America/Sao_Paulo` e levam o rótulo "horário de Brasília".
-
-### Ordem
-
-`type` é `order`. Não tem ganho nem perda. A tela mostra horário, par, mercado, estratégia, função (`entry`, `exit`, `stop`, `flatten`), lado, tipo, quantidade, preço, modo e status. No stop, mostra o gatilho quando `stop_price` existe.
-
-### Trade fechado
-
-`type` é `trade`, não `trade_closed`. O card abre com uma frase: apostou na alta (comprado/long) ou na queda (vendido/short), os preços, o motivo da saída e o resultado. Positivo é lucro, negativo é prejuízo, zero não é nenhum dos dois. O percentual ao lado do USDT usa o tamanho da posição (`pnl_quote` dividido por preço de entrada vezes quantidade). Se a taxa estimada afastar esse número da variação do preço, a frase também diz quanto o preço andou. A duração sai da ordem de entrada com o mesmo `entry_client_order_id`, quando ela está na lista. Mercado e estratégia são selos com uma explicação. Os campos crus ficam em **Números**. `fees_included: false` aparece como aviso de que o número não inclui a taxa; `fees_included: true` avisa que a estimativa do simulado já entrou.
+Todos os horários exibidos usam `America/Sao_Paulo`.
 
 ## Publicar no GitHub Pages
 
@@ -101,7 +90,7 @@ Na raiz do repositório:
 python3 -m http.server 4173
 ```
 
-Abra `http://127.0.0.1:4173`. Sem URL de API, a tela explica que ainda não há endereço e não mostra operações.
+Abra `http://127.0.0.1:4173`. Sem URL de API, a tela abre com os dados de exemplo, marcados como exemplo.
 
 Para exercitar com dados de exemplo (a faixa amarela deixa claro que não são do bot):
 
@@ -109,7 +98,7 @@ Para exercitar com dados de exemplo (a faixa amarela deixa claro que não são d
 node dev/example-api.mjs
 ```
 
-A API de exemplo escuta em `http://127.0.0.1:8787`. Cole esse endereço na conexão. O botão **Ver dados de exemplo** mostra os mesmos registros sem servidor.
+A API de exemplo escuta em `http://127.0.0.1:8787`, com as rotas novas e as antigas. Cole esse endereço na conexão. Com `LEGACY=1` ela responde só as rotas antigas, para ver o modo compatível. O botão **Ver dados de exemplo** (ou `?exemplo=1` no link) mostra a tela com dados inventados, sem servidor e sem rede.
 
 Os testes:
 
@@ -120,4 +109,8 @@ node --test
 ## O que fica de fora
 
 - Token de gravação do bot, segredo e qualquer chamada que não seja GET.
-- Histórico inventado no lugar das operações reais. O exemplo só aparece se você pedir, e vem marcado como exemplo.
+- Histórico inventado no lugar das operações reais. O exemplo só aparece se você pedir ou se não houver endereço de API, e vem marcado como exemplo.
+
+## Bibliotecas
+
+Os gráficos usam [Lightweight Charts](https://github.com/tradingview/lightweight-charts) 5.4.0 da TradingView, licença Apache 2.0, copiado em `js/vendor/` com a licença ao lado. O site continua sem etapa de build.

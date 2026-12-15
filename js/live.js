@@ -1,0 +1,486 @@
+/**
+ * Dados do painel em tempo real, sem o DOM.
+ *
+ * A tela abre com GET /api/v1/overview e depois busca só o que chegou com
+ * GET /api/v1/timeline?after=…. Se a API ainda não tiver essas rotas (404),
+ * o painel monta a mesma visão com as rotas antigas (ordens, trades, resumo
+ * e status), para o merge do painel não depender do merge da API.
+ */
+import {
+  ApiError,
+  REPORT_MODES,
+  deriveSummary,
+  fetchDashboard,
+  normalizeBaseUrl,
+  normalizeInstance,
+  normalizeOrder,
+  normalizeSummary,
+  normalizeTrade,
+  parseTime,
+  toNumber,
+} from "./api.js";
+import { brasiliaDayKey, deriveOpenPositions, isInstanceOnline } from "./explain.js";
+
+export const LIVE_ENDPOINTS = {
+  overview: "/api/v1/overview",
+  timeline: "/api/v1/timeline",
+};
+
+export const SIGNAL_KINDS = ["regime", "news_brake", "cdi"];
+export const EVENT_KINDS = ["order", "trade"];
+export const TIMELINE_LIMIT = 200;
+export const MAX_TIMELINE_ITEMS = 1000;
+
+const QUOTES = ["USDT", "USDC", "FDUSD", "BRL", "BUSD", "TUSD", "BTC", "ETH"];
+
+/** Moeda de cotação do par: BTCBRL → BRL, ETHUSDT → USDT. */
+export function quoteOf(symbol) {
+  const sym = String(symbol || "").toUpperCase();
+  for (const quote of QUOTES) {
+    if (sym.length > quote.length && sym.endsWith(quote)) return quote;
+  }
+  return "";
+}
+
+export function assetOf(symbol) {
+  const sym = String(symbol || "").toUpperCase();
+  const quote = quoteOf(sym);
+  return quote ? sym.slice(0, -quote.length) : sym;
+}
+
+function text(value) {
+  return value == null ? "" : String(value);
+}
+
+function totalsOf(raw) {
+  const summary = normalizeSummary(raw && typeof raw === "object" ? raw : {});
+  return {
+    gains: summary.gainsQuote ?? 0,
+    losses: summary.lossesQuote ?? 0,
+    net: summary.netQuote ?? 0,
+    closed: summary.closedTrades ?? 0,
+    winning: summary.winningTrades ?? 0,
+    losing: summary.losingTrades ?? 0,
+    winRate: summary.closedTrades ? summary.winRate : null,
+  };
+}
+
+function totalsFromSummary(summary) {
+  if (!summary) return totalsOf({});
+  return {
+    gains: summary.gainsQuote ?? 0,
+    losses: summary.lossesQuote ?? 0,
+    net: summary.netQuote ?? 0,
+    closed: summary.closedTrades ?? 0,
+    winning: summary.winningTrades ?? 0,
+    losing: summary.losingTrades ?? 0,
+    winRate: summary.closedTrades ? summary.winRate : null,
+  };
+}
+
+export function normalizeSignal(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const kind = text(raw.kind).toLowerCase();
+  if (!SIGNAL_KINDS.includes(kind)) return null;
+  const data = raw.data && typeof raw.data === "object" && !Array.isArray(raw.data) ? raw.data : {};
+  return {
+    id: text(raw.id ?? raw.signal_id),
+    kind,
+    occurredAt: parseTime(raw.occurred_at),
+    symbol: text(raw.symbol).toUpperCase(),
+    mode: text(raw.mode),
+    data,
+  };
+}
+
+function normalizePosition(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  return {
+    symbol: text(raw.symbol),
+    market: text(raw.market),
+    strategy: text(raw.strategy),
+    positionSide: text(raw.position_side).toLowerCase(),
+    status: text(raw.status),
+    quantity: toNumber(raw.quantity),
+    entryPrice: toNumber(raw.entry_price),
+    stopPrice: toNumber(raw.stop_price),
+    since: parseTime(raw.opened_at),
+    entryEventId: text(raw.entry_event_id),
+    stale: raw.stale === true,
+    staleReason: text(raw.stale_reason),
+  };
+}
+
+function normalizePair(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  return {
+    symbol: text(raw.symbol),
+    market: text(raw.market),
+    strategy: text(raw.strategy),
+    totals: totalsOf(raw.totals),
+    best: toNumber(raw.best_quote),
+    worst: toNumber(raw.worst_quote),
+    lastTradeAt: parseTime(raw.last_trade_at),
+    lastPnl: toNumber(raw.last_pnl_quote),
+    open: raw.open === true,
+  };
+}
+
+/** Converte a resposta de /api/v1/overview para o formato da tela. */
+export function normalizeOverview(payload) {
+  const p = payload && typeof payload === "object" ? payload : {};
+  const instances = Array.isArray(p.instances) ? p.instances.map(normalizeInstance).filter(Boolean) : [];
+  const instance = normalizeInstance(p.instance);
+  return {
+    source: "overview",
+    serverTime: parseTime(p.server_time),
+    mode: text(p.mode) || "dry_run",
+    instance,
+    online: p.online === true,
+    instances,
+    lastEventAt: parseTime(p.last_event_at),
+    totals: totalsOf(p.totals),
+    today: totalsOf(p.today),
+    positions: (p.positions || []).map(normalizePosition).filter(Boolean),
+    pairs: (p.pairs || []).map(normalizePair).filter(Boolean),
+    reasons: (p.reasons || []).map((r) => ({ reason: text(r?.reason), totals: totalsOf(r?.totals) })),
+    daily: (p.daily || []).map((d) => ({ day: text(d?.day), totals: totalsOf(d?.totals) })).filter((d) => d.day),
+    equity: (p.equity || [])
+      .map((e) => ({ t: parseTime(e?.t), symbol: text(e?.symbol), pnl: toNumber(e?.pnl_quote), cum: toNumber(e?.cum_quote) }))
+      .filter((e) => e.t && e.cum != null),
+    signals: (p.signals || []).map(normalizeSignal).filter(Boolean),
+  };
+}
+
+/** Um item da linha do tempo: ordem, trade ou sinal. */
+export function normalizeTimelineItem(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const kind = text(raw.kind).toLowerCase();
+  const base = { kind, id: text(raw.id), occurredAt: parseTime(raw.occurred_at), symbol: text(raw.symbol), market: text(raw.market), mode: text(raw.mode) };
+  if (!base.id || !base.occurredAt) return null;
+  if (kind === "order" && raw.order) return { ...base, record: normalizeOrder({ ...raw.order, type: "order" }) };
+  if (kind === "trade" && raw.trade) return { ...base, record: normalizeTrade({ ...raw.trade, type: "trade" }) };
+  if (SIGNAL_KINDS.includes(kind)) {
+    const signal = normalizeSignal({ ...raw, kind });
+    return signal ? { ...base, signal } : null;
+  }
+  return null;
+}
+
+function itemOrder(left, right) {
+  const diff = right.occurredAt.getTime() - left.occurredAt.getTime();
+  if (diff !== 0) return diff;
+  return left.id < right.id ? 1 : left.id > right.id ? -1 : 0;
+}
+
+/** Junta duas listas da linha do tempo sem repetir, do mais novo para o mais antigo. */
+export function mergeTimeline(current, incoming, max = MAX_TIMELINE_ITEMS) {
+  const byId = new Map();
+  for (const item of [...(current || []), ...(incoming || [])]) {
+    if (item?.id) byId.set(item.id, item);
+  }
+  return [...byId.values()].sort(itemOrder).slice(0, max);
+}
+
+/** Itens que vieram depois do mais novo que a tela já tem. */
+export function newestTime(items) {
+  let best = null;
+  for (const item of items || []) {
+    if (item?.occurredAt && (!best || item.occurredAt > best)) best = item.occurredAt;
+  }
+  return best;
+}
+
+export function liveUrl(baseUrl, path, params = {}) {
+  const base = normalizeBaseUrl(baseUrl);
+  if (!base) throw new ApiError("Endereço da API inválido.", { kind: "config" });
+  const url = new URL(base + path);
+  for (const [key, value] of Object.entries(params)) {
+    if (value == null || value === "") continue;
+    url.searchParams.set(key, value instanceof Date ? value.toISOString() : String(value));
+  }
+  return url.toString();
+}
+
+async function getJson(url, fetchImpl, signal) {
+  let response;
+  try {
+    response = await fetchImpl(url, { signal, headers: { Accept: "application/json" }, cache: "no-store" });
+  } catch (error) {
+    if (error?.name === "AbortError") throw error;
+    throw new ApiError("A conexão com a API falhou antes de uma resposta. Confira a rede e o endereço.", { url, kind: "network" });
+  }
+  if (!response.ok) {
+    let detail = "";
+    try {
+      const body = await response.json();
+      if (typeof body?.error === "string") detail = body.error;
+    } catch {
+      detail = "";
+    }
+    const message =
+      response.status === 404
+        ? "A API não tem esta rota (erro 404)."
+        : `A API respondeu com erro ${response.status}${detail ? `: ${detail}` : "."}`;
+    throw new ApiError(message, { status: response.status, url, kind: "http" });
+  }
+  try {
+    return await response.json();
+  } catch {
+    throw new ApiError("A API respondeu algo que não é JSON.", { url, kind: "parse" });
+  }
+}
+
+/**
+ * Busca a visão geral. Com 404 em /overview, cai nas rotas antigas e devolve
+ * a mesma estrutura com source "legacy" e a linha do tempo já montada.
+ */
+export async function fetchOverview(baseUrl, { mode = "", fetchImpl = fetch, signal, now = new Date() } = {}) {
+  const url = liveUrl(baseUrl, LIVE_ENDPOINTS.overview, { mode });
+  try {
+    return { overview: normalizeOverview(await getJson(url, fetchImpl, signal)), timeline: null };
+  } catch (error) {
+    if (error?.status !== 404) throw error;
+  }
+  const legacy = await fetchDashboard(baseUrl, { mode: mode || "" }, { fetchImpl, signal });
+  const failure = legacy.errors.orders || legacy.errors.trades;
+  if (failure && !legacy.orders.length && !legacy.trades.length) throw failure;
+  return overviewFromLegacy(legacy, { mode, now });
+}
+
+export async function fetchTimeline(baseUrl, { mode = "", after = null, before = null, beforeId = "", symbol = "", kinds = [], limit = TIMELINE_LIMIT, fetchImpl = fetch, signal } = {}) {
+  const url = liveUrl(baseUrl, LIVE_ENDPOINTS.timeline, {
+    mode,
+    after,
+    before,
+    before_id: before ? beforeId : "",
+    symbol,
+    kinds: kinds.length ? kinds.join(",") : "",
+    limit,
+  });
+  const payload = await getJson(url, fetchImpl, signal);
+  return {
+    items: (payload?.items || []).map(normalizeTimelineItem).filter(Boolean),
+    nextBefore: parseTime(payload?.next_before),
+    nextBeforeId: text(payload?.next_before_id),
+    serverTime: parseTime(payload?.server_time),
+  };
+}
+
+function chooseLegacyMode(status, requested) {
+  if (requested) return requested;
+  const instances = status?.instances || [];
+  let best = null;
+  for (const inst of instances) {
+    if (!best || (inst.lastSeen && inst.lastSeen > best.lastSeen)) best = inst;
+  }
+  return best?.mode && REPORT_MODES.includes(best.mode) ? best.mode : "dry_run";
+}
+
+/** Monta a visão geral a partir das rotas antigas. Mesmas regras da API nova. */
+export function overviewFromLegacy(legacy, { mode = "", now = new Date() } = {}) {
+  const chosen = chooseLegacyMode(legacy.status, mode);
+  const orders = legacy.orders.filter((o) => o.mode === chosen);
+  const trades = legacy.trades.filter((t) => t.mode === chosen);
+  const instances = legacy.status?.instances || [];
+  const instance =
+    instances.filter((i) => i.mode === chosen).sort((a, b) => (b.lastSeen?.getTime() ?? 0) - (a.lastSeen?.getTime() ?? 0))[0] || null;
+  const asc = [...trades].filter((t) => t.occurredAt).sort((a, b) => a.occurredAt - b.occurredAt);
+  const built = buildFromTrades(asc, now);
+  const summary = legacy.summaries?.[chosen];
+  const positions = deriveOpenPositions(orders, trades).map((pos) => {
+    const stale = staleness(pos, instance);
+    return {
+      symbol: pos.symbol,
+      market: pos.market,
+      strategy: pos.strategy,
+      positionSide: pos.positionSide || "",
+      status: pos.status,
+      quantity: pos.quantity,
+      entryPrice: pos.entryPrice,
+      stopPrice: pos.stopPrice,
+      since: pos.since,
+      entryEventId: pos.entry?.id || "",
+      stale: Boolean(stale),
+      staleReason: stale,
+    };
+  });
+  const pairs = buildPairs(asc, positions, instance);
+  const timeline = mergeTimeline(
+    [],
+    [...orders, ...trades]
+      .filter((r) => r.id && r.occurredAt)
+      .map((r) => ({ kind: r.kind, id: r.id, occurredAt: r.occurredAt, symbol: r.symbol, market: r.market, mode: r.mode, record: r })),
+  );
+  return {
+    overview: {
+      source: "legacy",
+      serverTime: legacy.status?.serverTime || now,
+      mode: chosen,
+      instance,
+      online: instance ? isInstanceOnline(instance, now) : false,
+      instances,
+      lastEventAt: timeline[0]?.occurredAt || null,
+      totals: summary && summary.closedTrades != null ? totalsFromSummary(summary) : totalsFromSummary(deriveSummary(trades)),
+      today: built.today,
+      positions,
+      pairs,
+      reasons: built.reasons,
+      daily: built.daily,
+      equity: built.equity,
+      signals: [],
+    },
+    timeline,
+  };
+}
+
+function addTo(totals, pnl) {
+  totals.closed += 1;
+  totals.net += pnl;
+  if (pnl > 0) {
+    totals.gains += pnl;
+    totals.winning += 1;
+  } else if (pnl < 0) {
+    totals.losses += -pnl;
+    totals.losing += 1;
+  }
+  totals.winRate = totals.closed ? totals.winning / totals.closed : null;
+}
+
+function emptyTotals() {
+  return { gains: 0, losses: 0, net: 0, closed: 0, winning: 0, losing: 0, winRate: null };
+}
+
+const REASON_ORDER = ["stop", "take_profit", "signal", "flatten", "exchange"];
+
+function buildFromTrades(asc, now) {
+  const today = brasiliaDayKey(now);
+  const todayTotals = emptyTotals();
+  const days = new Map();
+  const reasons = new Map();
+  const equity = [];
+  let cum = 0;
+  for (const trade of asc) {
+    const pnl = trade.pnlQuote ?? 0;
+    const day = brasiliaDayKey(trade.occurredAt);
+    if (day === today) addTo(todayTotals, pnl);
+    if (!days.has(day)) days.set(day, emptyTotals());
+    addTo(days.get(day), pnl);
+    const reason = trade.closeReason || "";
+    if (!reasons.has(reason)) reasons.set(reason, emptyTotals());
+    addTo(reasons.get(reason), pnl);
+    cum += pnl;
+    equity.push({ t: trade.occurredAt, symbol: trade.symbol, pnl, cum });
+  }
+  const reasonList = [];
+  for (const r of REASON_ORDER) {
+    if (reasons.has(r)) {
+      reasonList.push({ reason: r, totals: reasons.get(r) });
+      reasons.delete(r);
+    }
+  }
+  for (const r of [...reasons.keys()].sort()) reasonList.push({ reason: r, totals: reasons.get(r) });
+  return {
+    today: todayTotals,
+    daily: [...days.entries()].slice(-120).map(([day, totals]) => ({ day, totals })),
+    reasons: reasonList,
+    equity: equity.slice(-3000),
+  };
+}
+
+function buildPairs(asc, positions, instance) {
+  const pairs = new Map();
+  const get = (market, symbol, strategy) => {
+    const key = `${market}|${symbol}`;
+    if (!pairs.has(key)) {
+      pairs.set(key, { symbol, market, strategy: strategy || "", totals: emptyTotals(), best: null, worst: null, lastTradeAt: null, lastPnl: null, open: false });
+    }
+    return pairs.get(key);
+  };
+  for (const trade of asc) {
+    const pair = get(trade.market, trade.symbol, trade.strategy);
+    const pnl = trade.pnlQuote ?? 0;
+    addTo(pair.totals, pnl);
+    if (trade.strategy) pair.strategy = trade.strategy;
+    pair.best = pair.best == null ? pnl : Math.max(pair.best, pnl);
+    pair.worst = pair.worst == null ? pnl : Math.min(pair.worst, pnl);
+    pair.lastTradeAt = trade.occurredAt;
+    pair.lastPnl = pnl;
+  }
+  for (const pos of positions) {
+    const pair = get(pos.market, pos.symbol, pos.strategy);
+    if (!pos.stale) pair.open = true;
+  }
+  for (const sym of instance?.symbols || []) {
+    if (![...pairs.values()].some((p) => p.symbol === sym)) get("", sym, "");
+  }
+  const active = new Set(instance?.symbols || []);
+  return [...pairs.values()].sort((a, b) => {
+    if (active.has(a.symbol) !== active.has(b.symbol)) return active.has(a.symbol) ? -1 : 1;
+    const ta = a.lastTradeAt?.getTime() ?? 0;
+    const tb = b.lastTradeAt?.getTime() ?? 0;
+    if (ta !== tb) return tb - ta;
+    return a.symbol.localeCompare(b.symbol) || a.market.localeCompare(b.market);
+  });
+}
+
+/** Mesma regra da API: posição aberta antes do último início do bot talvez não exista mais. */
+export function staleness(position, instance) {
+  if (!instance) return "";
+  const since = position.since instanceof Date ? position.since : null;
+  if (instance.startedAt && since && since < instance.startedAt) {
+    return position.mode === "dry_run" || !position.mode ? "restarted" : "restarted_check_exchange";
+  }
+  if (instance.symbols?.length && !instance.symbols.includes(position.symbol)) return "symbol_not_configured";
+  return "";
+}
+
+export const STALE_TEXT = {
+  restarted: "O bot reiniciou depois desta entrada. No simulado a posição fica só na memória, então ela provavelmente sumiu sem trade.",
+  restarted_check_exchange: "O bot reiniciou depois desta entrada. Confira na corretora se a posição ainda existe.",
+  symbol_not_configured: "O bot não negocia mais este par na configuração atual. É uma entrada antiga que ficou sem saída registrada.",
+};
+
+/** Último sinal de cada tipo por par. Sinal sem par (freio geral) vale para todos. */
+export function signalsFor(signals, symbol) {
+  const out = {};
+  for (const s of signals || []) {
+    if (s.symbol && s.symbol !== symbol) continue;
+    const current = out[s.kind];
+    if (!current || (s.symbol && !current.symbol) || ((s.symbol || "") === (current.symbol || "") && s.occurredAt > current.occurredAt)) {
+      out[s.kind] = s;
+    }
+  }
+  return out;
+}
+
+export const REGIME_TEXT = {
+  alta: { label: "Alta", tone: "up", text: "preço acima da média de 200 dias, com média subindo" },
+  lateral: { label: "Lateral", tone: "flat", text: "sem direção clara (ADX baixo ou média de lado)" },
+  queda: { label: "Queda", tone: "down", text: "preço abaixo da média de 200 dias, com média caindo" },
+};
+
+/**
+ * Estado do freio de notícias para um par. O freio só bloqueia compra nova.
+ * enforced false quer dizer que o freio ainda só registra (fase de teste).
+ */
+export function brakeState(signal, now = new Date()) {
+  if (!signal || signal.kind !== "news_brake") return { state: "none" };
+  const d = signal.data || {};
+  const until = parseTime(d.until);
+  if (d.action === "release" || (until && until <= now)) return { state: "released", signal };
+  if (d.action === "block") return { state: d.enforced === true ? "blocking" : "would_block", until, signal };
+  return { state: "alert", until, signal };
+}
+
+/** Lucro ou prejuízo aberto de uma posição a um preço. */
+export function unrealized(position, price) {
+  if (price == null || position?.quantity == null || position?.entryPrice == null) return null;
+  const qty = Number(position?.quantity);
+  const entry = Number(position?.entryPrice);
+  const mark = Number(price);
+  if (!Number.isFinite(qty) || !Number.isFinite(entry) || !Number.isFinite(mark) || entry === 0) return null;
+  const sign = position.positionSide === "short" ? -1 : 1;
+  const value = (mark - entry) * qty * sign;
+  return { value, pct: ((mark - entry) / entry) * 100 * sign };
+}

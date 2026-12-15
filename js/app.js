@@ -1,178 +1,190 @@
+/**
+ * Tela do painel em tempo real. Toda conta fica em live.js e chart-math.js;
+ * aqui só se busca, guarda o estado e monta o HTML.
+ */
+import { normalizeBaseUrl } from "./api.js";
+import { INTERVALS, ZONE_TEXT, bandPosition, band, fetchKlines, markersFor, planFor, sma } from "./chart-math.js";
+import { GLOSSARY, brasiliaDayKey, commitUrl, shortCommit } from "./explain.js";
 import {
-  ApiError,
-  REPORT_MODES,
-  applyLocalFilters,
-  dateInputToInstant,
-  deriveSummary,
-  emptySummary,
-  fetchDashboard,
-  markFromTicker,
-  matchesFilters,
-  modesForTotals,
-  normalizeOrder,
-  normalizeStatus,
-  normalizeSymbolInput,
-  normalizeSummary,
-  normalizeTrade,
-  publicTickerUrl,
-  sortByNewest,
-  splitDashboardFilters,
-  apiFilterKey,
-  summaryHasNumbers,
-} from "./api.js";
-import {
-  GLOSSARY,
-  commitUrl,
-  describeDay,
-  describeLastSeen,
-  describeOpenPosition,
-  describePositionSize,
-  describeTrade,
-  describeUnrealized,
-  deriveOpenPositions,
-  entryOrderForTrade,
-  isInstanceOnline,
-  marketTip,
-  modeTip,
-  shortCommit,
-  strategyTip,
-} from "./explain.js";
-import {
-  formatAmount,
+  formatAgo,
   formatCloseReason,
   formatCount,
   formatDuration,
-  formatExitSource,
   formatMarket,
   formatMode,
-  formatOrderType,
-  formatPercent,
-  formatPrice,
-  formatQuoteMagnitude,
+  formatMoney,
+  formatQuotePrice,
   formatRole,
-  formatSide,
+  formatSignedPercent,
   formatStatus,
-  formatTime,
   formatWinRate,
-  toneForNumber,
 } from "./format.js";
+import {
+  REGIME_TEXT,
+  STALE_TEXT,
+  assetOf,
+  brakeState,
+  fetchOverview,
+  fetchTimeline,
+  mergeTimeline,
+  newestTime,
+  normalizeOverview,
+  normalizeTimelineItem,
+  quoteOf,
+  signalsFor,
+  unrealized,
+} from "./live.js";
+import { sampleCandles, sampleLive } from "./sample-live.js";
 
 const STORAGE_KEY = "bnc-trd-dash.apiBaseUrl";
+const REFRESH_MS = 15_000;
+const PRICE_EVERY = 4; // velas diárias de todos os pares a cada 4 atualizações (~1 min)
+const DAILY_LIMIT = 400;
 
+const $ = (sel) => document.querySelector(sel);
 const els = {
-  formApi: document.querySelector("#form-api"),
-  apiUrl: document.querySelector("#api-url"),
-  fonte: document.querySelector("#fonte-atual"),
-  erroUrl: document.querySelector("#erro-url"),
-  conexao: document.querySelector("#conexao"),
-  formFiltros: document.querySelector("#form-filtros"),
-  modos: [...document.querySelectorAll("[data-mode]")],
-  par: document.querySelector("#filtro-par"),
-  mercado: document.querySelector("#filtro-mercado"),
-  estrategia: document.querySelector("#filtro-estrategia"),
-  de: document.querySelector("#filtro-de"),
-  ate: document.querySelector("#filtro-ate"),
-  listaPares: document.querySelector("#lista-pares"),
-  listaEstrategias: document.querySelector("#lista-estrategias"),
-  notaFiltroLocal: document.querySelector("#nota-filtro-local"),
-  bannerExemplo: document.querySelector("#banner-exemplo"),
-  avisoParcial: document.querySelector("#aviso-parcial"),
-  totais: document.querySelector("#totais"),
-  notaTotais: document.querySelector("#nota-totais"),
-  estado: document.querySelector("#estado"),
-  painelOrdens: document.querySelector("#painel-ordens"),
-  painelTrades: document.querySelector("#painel-trades"),
-  listaOrdens: document.querySelector("#lista-ordens"),
-  listaTrades: document.querySelector("#lista-trades"),
-  contagemOrdens: document.querySelector("#contagem-ordens"),
-  contagemTrades: document.querySelector("#contagem-trades"),
-  tabOrdens: document.querySelector("#tab-ordens"),
-  tabTrades: document.querySelector("#tab-trades"),
-  atualizado: document.querySelector("#atualizado"),
-  botaoExemplo: document.querySelector("#botao-exemplo"),
-  botaoEsquecer: document.querySelector("#botao-esquecer"),
-  botaoAtualizar: document.querySelector("#botao-atualizar"),
-  conteudo: document.querySelector("#conteudo"),
-  secaoStatus: document.querySelector("#secao-status"),
-  statusBot: document.querySelector("#status-bot"),
-  secaoPosicoes: document.querySelector("#secao-posicoes"),
-  listaPosicoes: document.querySelector("#lista-posicoes"),
-  notaPosicoes: document.querySelector("#nota-posicoes"),
-  secaoResumo: document.querySelector("#secao-resumo"),
-  resumoDia: document.querySelector("#resumo-dia"),
-  glossario: document.querySelector("#glossario"),
+  status: $("#status-bot"),
+  modo: $("#modo"),
+  atualizar: $("#botao-atualizar"),
+  contagem: $("#contagem"),
+  config: $("#botao-config"),
+  avisos: $("#avisos"),
+  kpis: $("#kpis"),
+  pares: $("#pares"),
+  paresGrafico: $("#pares-grafico"),
+  intervalos: $("#intervalos"),
+  grafico: $("#grafico-preco"),
+  graficoVazio: $("#grafico-vazio"),
+  legenda: $("#legenda-preco"),
+  curva: $("#grafico-curva"),
+  dias: $("#grafico-dias"),
+  motivos: $("#motivos"),
+  porPar: $("#por-par"),
+  filtroLinha: $("#filtro-linha"),
+  linha: $("#linha"),
+  maisLinha: $("#mais-linha"),
+  tabela: $("#tabela-trades"),
+  filtroParTabela: $("#filtro-par-tabela"),
+  notaTabela: $("#nota-tabela"),
+  glossario: $("#lista-glossario"),
+  conexao: $("#conexao"),
+  formApi: $("#form-api"),
+  apiUrl: $("#api-url"),
+  erroUrl: $("#erro-url"),
+  fonte: $("#fonte-atual"),
+  esquecer: $("#botao-esquecer"),
+  exemplo: $("#botao-exemplo"),
 };
 
 const state = {
-  source: "none",
-  urlOrigin: "none",
   apiBaseUrl: "",
-  mode: "all",
+  urlOrigin: "none",
   example: false,
-  localExample: false,
-  loading: false,
-  updatedAt: null,
-  knownStrategies: new Set(),
-  knownSymbols: new Set(),
-  cache: null,
-  cacheKey: "",
-  inflightKey: "",
+  mode: "",
+  overview: null,
+  timeline: [],
+  cursor: { before: null, beforeId: "", done: true },
+  freshIds: new Set(),
+  error: null,
+  legacy: false,
+  busy: false,
+  polls: 0,
+  nextAt: 0,
+  lastOk: null,
+  selected: "",
+  interval: "1d",
+  tlFilter: "",
+  tableSort: { key: "time", dir: "desc" },
+  tableSymbol: "",
+  daily: new Map(), // "SYMBOL|market" → { candles, source }
+  chartCandles: null,
+  chartSource: "",
+  chartError: "",
+  controller: null,
 };
 
-let requestSeq = 0;
-let controller = null;
-let debounceTimer = null;
-let markSeq = 0;
-let tipSeq = 0;
-
-boot();
+const charts = { lib: null, price: null, equity: null, days: null };
 
 function boot() {
   const initial = resolveInitialUrl();
   state.apiBaseUrl = initial.url;
   state.urlOrigin = initial.origin;
   els.apiUrl.value = initial.url;
-  els.conexao.open = !initial.url;
+  state.example = new URLSearchParams(location.search).get("exemplo") === "1" || !initial.url;
 
   els.formApi.addEventListener("submit", onSaveUrl);
-  els.formFiltros.addEventListener("submit", (event) => {
+  els.esquecer.addEventListener("click", forgetUrl);
+  els.exemplo.addEventListener("click", () => setExample(!state.example));
+  els.atualizar.addEventListener("click", () => poll(true));
+  els.config.addEventListener("click", () => {
+    els.conexao.open = true;
+    els.conexao.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+  els.modo.addEventListener("change", () => {
+    state.mode = els.modo.value;
+    resetData();
+    poll(true);
+  });
+  els.filtroLinha.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-kind]");
+    if (!button) return;
+    state.tlFilter = button.dataset.kind;
+    for (const b of els.filtroLinha.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b === button));
+    renderTimeline();
+  });
+  els.maisLinha.addEventListener("click", loadOlder);
+  els.tabela.querySelector("thead").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-sort]");
+    if (!button) return;
+    const key = button.dataset.sort;
+    state.tableSort = { key, dir: state.tableSort.key === key && state.tableSort.dir === "desc" ? "asc" : "desc" };
+    renderTable();
+  });
+  els.filtroParTabela.addEventListener("change", () => {
+    state.tableSymbol = els.filtroParTabela.value;
+    renderTable();
+  });
+  els.pares.addEventListener("click", (event) => {
+    const card = event.target.closest("[data-symbol]");
+    if (!card || event.target.closest("a")) return;
+    selectPair(card.dataset.symbol);
+    document.querySelector("#secao-grafico").scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+  els.pares.addEventListener("keydown", (event) => {
+    const card = event.target.closest("[data-symbol]");
+    if (!card || (event.key !== "Enter" && event.key !== " ")) return;
     event.preventDefault();
-    refresh();
+    selectPair(card.dataset.symbol);
   });
-  els.formFiltros.addEventListener("input", (event) => {
-    if (event.target === els.par) writeSymbolField();
-    scheduleRefresh();
+  els.paresGrafico.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-symbol]");
+    if (button) selectPair(button.dataset.symbol);
   });
-  els.formFiltros.addEventListener("change", (event) => {
-    if (event.target === els.mercado) refresh();
+  els.intervalos.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-interval]");
+    if (!button) return;
+    state.interval = button.dataset.interval;
+    renderIntervals();
+    loadChart();
   });
-  for (const button of els.modos) {
-    button.addEventListener("click", () => setMode(button.dataset.mode));
-  }
-  els.tabOrdens.addEventListener("click", () => setTab("orders"));
-  els.tabTrades.addEventListener("click", () => setTab("trades"));
-  els.botaoExemplo.addEventListener("click", () => {
-    if (state.example) leaveExample();
-    else showExample();
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && Date.now() >= state.nextAt) poll(false);
   });
-  els.botaoEsquecer.addEventListener("click", forgetUrl);
-  document.querySelector("#botao-tentar")?.addEventListener("click", refresh);
-  els.conteudo.addEventListener("click", onBadgeClick);
 
   renderGlossary();
   renderSource();
-  renderEmptyTotals();
-  if (state.apiBaseUrl) refresh();
-  else showWaiting();
+  renderIntervals();
+  setInterval(tick, 1000);
+  poll(true);
 }
+
+/* ---------- endereço da API ---------- */
 
 function resolveInitialUrl() {
   const fromQuery = new URLSearchParams(location.search).get("api");
   if (fromQuery && fromQuery.trim()) return { url: fromQuery.trim(), origin: "query" };
-
   const stored = readStorage();
   if (stored) return { url: stored, origin: "browser" };
-
   const configured = String(window.DASHBOARD_CONFIG?.apiBaseUrl ?? "").trim();
   if (configured) return { url: configured, origin: "file" };
   return { url: "", origin: "none" };
@@ -199,1004 +211,847 @@ function writeStorage(value) {
 function onSaveUrl(event) {
   event.preventDefault();
   const raw = els.apiUrl.value.trim();
-  clearUrlError();
-  if (!raw) {
-    showUrlError("Informe o endereço da API.");
+  els.erroUrl.hidden = true;
+  if (!normalizeBaseUrl(raw)) {
+    els.erroUrl.textContent = "Informe a URL base da API, começando com https://.";
+    els.erroUrl.hidden = false;
     return;
   }
   state.apiBaseUrl = raw;
   state.urlOrigin = "browser";
-  state.localExample = false;
-  state.example = false;
-  state.cache = null;
-  state.cacheKey = "";
-  const saved = writeStorage(raw);
-  renderSource();
-  if (!saved) {
-    showUrlError("Não deu para guardar no navegador. O endereço vale só até recarregar a página.");
+  if (!writeStorage(raw)) {
+    els.erroUrl.textContent = "Não deu para guardar no navegador. O endereço vale só até recarregar a página.";
+    els.erroUrl.hidden = false;
   }
-  refresh();
+  setExample(false);
 }
 
 function forgetUrl() {
   writeStorage("");
-  state.localExample = false;
-  state.cache = null;
-  state.cacheKey = "";
   const configured = String(window.DASHBOARD_CONFIG?.apiBaseUrl ?? "").trim();
-  if (configured) {
-    state.apiBaseUrl = configured;
-    state.urlOrigin = "file";
-    els.apiUrl.value = configured;
-  } else {
-    state.apiBaseUrl = "";
-    state.urlOrigin = "none";
-    els.apiUrl.value = "";
-    state.example = false;
-    cancelRequest();
-    renderSource();
-    showWaiting();
-    return;
-  }
-  state.example = false;
+  state.apiBaseUrl = configured;
+  state.urlOrigin = configured ? "file" : "none";
+  els.apiUrl.value = configured;
+  setExample(!configured);
+}
+
+function setExample(on) {
+  state.example = on;
+  resetData();
   renderSource();
-  refresh();
+  poll(true);
 }
 
-function leaveExample() {
-  state.localExample = false;
-  state.example = false;
-  state.showingExample = false;
-  renderSource();
-  if (state.apiBaseUrl) refresh();
-  else showWaiting();
-}
-
-function setMode(mode) {
-  state.mode = mode;
-  for (const button of els.modos) {
-    const selected = button.dataset.mode === mode;
-    button.setAttribute("aria-checked", selected ? "true" : "false");
-  }
-  if (state.example || state.apiBaseUrl) refresh();
-}
-
-function setTab(tab) {
-  const orders = tab === "orders";
-  els.tabOrdens.setAttribute("aria-selected", orders ? "true" : "false");
-  els.tabTrades.setAttribute("aria-selected", orders ? "false" : "true");
-  els.painelOrdens.hidden = !orders;
-  els.painelTrades.hidden = orders;
-  els.tabOrdens.tabIndex = orders ? 0 : -1;
-  els.tabTrades.tabIndex = orders ? -1 : 0;
-}
-
-function writeSymbolField() {
-  const next = normalizeSymbolInput(els.par.value);
-  if (els.par.value === next) return;
-  const pos = els.par.selectionStart;
-  els.par.value = next;
-  if (pos != null) els.par.setSelectionRange(pos, pos);
-}
-
-function scheduleRefresh() {
-  clearTimeout(debounceTimer);
-  debounceTimer = setTimeout(() => {
-    if (state.localExample || state.apiBaseUrl) refresh();
-  }, 300);
-}
-
-function readUiFilters() {
-  return {
-    mode: state.mode,
-    market: els.mercado.value.trim(),
-    symbol: normalizeSymbolInput(els.par.value),
-    strategy: els.estrategia.value.trim(),
-    from: dateInputToInstant(els.de.value, "start"),
-    to: dateInputToInstant(els.ate.value, "end"),
-  };
-}
-
-function currentSplit() {
-  return splitDashboardFilters(readUiFilters(), [...state.knownStrategies]);
-}
-
-function present(result, split) {
-  const view = applyLocalFilters(result, split.display);
-  view.localOnly = Boolean(split.localOnly) && !result.example;
-  view.localNote = view.localOnly ? localNote(split) : "";
-  return view;
-}
-
-function localNote(split) {
-  const symbol = Boolean(split.display?.symbol && !split.api?.symbol);
-  const strategy = Boolean(split.display?.strategy && !split.api?.strategy);
-  if (symbol && strategy) {
-    return "O par e a estratégia ainda não foram para a API. A lista foi filtrada nesta tela. Os totais continuam os da API, sem esse recorte.";
-  }
-  if (symbol) {
-    return "O par ainda está incompleto e não foi para a API. A lista foi filtrada nesta tela. Os totais continuam os da API, sem esse recorte.";
-  }
-  if (strategy) {
-    return "Essa estratégia não é um nome já visto, então não foi para a API. A lista foi filtrada nesta tela. Os totais continuam os da API, sem esse recorte.";
-  }
-  return "";
-}
-
-function rememberNames(orders, trades) {
-  for (const record of [...orders, ...trades]) {
-    if (record.symbol) state.knownSymbols.add(record.symbol);
-    if (record.strategy) state.knownStrategies.add(record.strategy);
-  }
-  fillSuggestions();
-}
-
-function refresh() {
-  clearTimeout(debounceTimer);
-  const filters = readUiFilters();
-  if (filters.from && filters.to && filters.from > filters.to) {
-    els.avisoParcial.hidden = false;
-    els.avisoParcial.textContent = "A data inicial é depois da final. Ajuste o período; a API não foi consultada.";
-    return;
-  }
-  if (state.localExample) {
-    showExample();
-    return;
-  }
-  if (!state.apiBaseUrl) {
-    showWaiting();
-    return;
-  }
-  const split = currentSplit();
-  const key = apiFilterKey(split.api);
-  if (state.cache && state.cacheKey === key) {
-    renderDashboard(present(state.cache, split));
-    return;
-  }
-  if (state.inflightKey === key) return;
-  loadFromApi();
-}
-
-async function loadFromApi() {
-  const seq = beginRequest();
-  const wasLocal = state.localExample;
-  state.localExample = false;
-  state.example = false;
-  state.showingExample = false;
-  if (wasLocal) {
-    els.bannerExemplo.hidden = true;
-    els.listaOrdens.replaceChildren();
-    els.listaTrades.replaceChildren();
-    hideStory();
-    renderEmptyTotals();
-  }
-  setLoading(true);
-  clearUrlError();
-  const split = currentSplit();
-  state.inflightKey = apiFilterKey(split.api);
-  try {
-    const result = await fetchDashboard(state.apiBaseUrl, readUiFilters(), {
-      signal: controller.signal,
-      knownStrategies: [...state.knownStrategies],
-    });
-    if (seq !== requestSeq) return;
-    rememberNames(result.orders, result.trades);
-    state.cache = result;
-    state.cacheKey = apiFilterKey(result.apiFilters);
-    state.example = result.example;
-    state.showingExample = result.example;
-    state.updatedAt = new Date();
-    renderSource();
-    renderDashboard(present(result, currentSplit()));
-    const follow = currentSplit();
-    if (apiFilterKey(follow.api) !== state.cacheKey && seq === requestSeq) {
-      await loadFromApi();
-    }
-  } catch (error) {
-    if (error?.name === "AbortError" || seq !== requestSeq) return;
-    const message =
-      error instanceof ApiError ? error.message : "Não foi possível carregar os dados da API.";
-    showUrlError(message);
-    renderFailure(message);
-  } finally {
-    if (seq === requestSeq) {
-      state.inflightKey = "";
-      setLoading(false);
-    }
-  }
-}
-
-async function showExample() {
-  const seq = beginRequest();
-  setLoading(true);
-  try {
-    const sample = await import("./sample-data.js");
-    state.localExample = true;
-    const filters = readUiFilters();
-    const modes = modesForTotals(filters);
-    const orders = sortByNewest(
-      sample.sampleOrders().map(normalizeOrder).filter(Boolean).filter((record) => matchesFilters(record, filters)),
-    );
-    const trades = sortByNewest(
-      sample.sampleTrades().map(normalizeTrade).filter(Boolean).filter((record) => matchesFilters(record, filters)),
-    );
-    const unfiltered =
-      !filters.market && !filters.symbol && !filters.strategy && !filters.from && !filters.to && filters.mode === "all";
-    const summaries = {};
-    const summaryErrors = {};
-    for (const mode of REPORT_MODES) {
-      summaryErrors[mode] = null;
-      if (!modes.includes(mode)) {
-        summaries[mode] = null;
-        continue;
-      }
-      summaries[mode] = unfiltered
-        ? normalizeSummary(sample.sampleSummary(mode))
-        : deriveSummary(trades.filter((trade) => trade.mode === mode));
-    }
-    rememberNames(orders, trades);
-    if (seq !== requestSeq) return;
-    state.example = true;
-    state.showingExample = true;
-    state.updatedAt = new Date();
-    renderSource();
-    renderDashboard({
-      example: true,
-      modes,
-      orders,
-      trades,
-      summaries,
-      status: normalizeStatus(sample.sampleStatus()),
-      statusError: null,
-      errors: { orders: null, trades: null, summaries: summaryErrors },
-    });
-  } finally {
-    if (seq === requestSeq) setLoading(false);
-  }
-}
-
-function beginRequest() {
-  cancelRequest();
-  requestSeq += 1;
-  controller = new AbortController();
-  return requestSeq;
-}
-
-function cancelRequest() {
-  controller?.abort();
-}
-
-function setLoading(loading) {
-  state.loading = loading;
-  els.botaoAtualizar.disabled = loading;
-  els.formApi.querySelector("button[type=submit]").disabled = loading;
-  document.body.dataset.loading = loading ? "true" : "false";
-  document.querySelector("#conteudo").setAttribute("aria-busy", loading ? "true" : "false");
-  if (!loading) return;
-  els.atualizado.textContent = "Carregando ordens, trades e totais…";
-  if (!state.updatedAt) {
-    els.estado.hidden = false;
-    els.estado.className = "state";
-    els.estado.replaceChildren(el("p", {}, "Carregando ordens, trades e totais…"));
-  }
-}
-
-function showWaiting() {
-  state.example = false;
-  state.localExample = false;
-  state.showingExample = false;
-  state.updatedAt = null;
-  els.bannerExemplo.hidden = true;
-  els.avisoParcial.hidden = true;
-  renderEmptyTotals();
-  els.notaTotais.textContent = "Os totais aparecem quando a API responder.";
-  els.contagemOrdens.textContent = "";
-  els.contagemTrades.textContent = "";
-  els.listaOrdens.replaceChildren();
-  els.listaTrades.replaceChildren();
-  hideStory();
-  els.atualizado.textContent = "";
-  els.estado.hidden = false;
-  els.estado.className = "state";
-  els.estado.replaceChildren(
-    el("h3", {}, "Falta o endereço da API"),
-    el(
-      "p",
-      {},
-      "Cole a URL base aqui em cima quando ela existir. Até lá o painel não mostra operações — ele não inventa histórico do bot.",
-    ),
-  );
-  updateExampleButton();
-  fillSuggestions();
-  if (els.notaFiltroLocal) {
-    els.notaFiltroLocal.hidden = true;
-    els.notaFiltroLocal.textContent = "";
-  }
-}
-
-function renderFailure(message) {
-  els.bannerExemplo.hidden = true;
-  els.avisoParcial.hidden = true;
-  if (els.notaFiltroLocal) {
-    els.notaFiltroLocal.hidden = true;
-    els.notaFiltroLocal.textContent = "";
-  }
-  renderEmptyTotals();
-  els.notaTotais.textContent = "";
-  els.listaOrdens.replaceChildren();
-  els.listaTrades.replaceChildren();
-  hideStory();
-  els.contagemOrdens.textContent = "";
-  els.contagemTrades.textContent = "";
-  els.atualizado.textContent = "";
-  els.estado.hidden = false;
-  els.estado.className = "state state-error";
-  const retry = el("button", { type: "button", class: "button button-secondary", id: "botao-tentar" }, "Tentar de novo");
-  retry.addEventListener("click", refresh);
-  els.estado.replaceChildren(el("h3", {}, "Não foi possível carregar"), el("p", {}, message), retry);
-}
-
-function renderDashboard(result) {
-  const summaryFailures = Object.values(result.errors.summaries || {}).filter(Boolean);
-  const failed = [result.errors.orders, result.errors.trades, ...summaryFailures].filter(Boolean);
-  const anySummary = Object.values(result.summaries || {}).some(summaryHasNumbers);
-  const loadedSomething = !result.errors.orders || !result.errors.trades || anySummary;
-
-  els.bannerExemplo.hidden = !result.example;
-  if (els.notaFiltroLocal) {
-    els.notaFiltroLocal.hidden = !result.localNote;
-    els.notaFiltroLocal.textContent = result.localNote || "";
-  }
-  updateExampleButton();
-
-  if (!loadedSomething) {
-    const message = failed[0]?.message || "Não foi possível carregar os dados da API.";
-    showUrlError(message);
-    renderFailure(message);
-    return;
-  }
-
-  clearUrlError();
-  renderNotices(result);
-  renderStatus(result);
-  renderOpenPositions(result);
-  renderDaySummary(result);
-  renderTotals(result);
-  renderList(els.listaOrdens, result.orders, "order", result.errors.orders);
-  renderList(els.listaTrades, result.trades, "trade", result.errors.trades, result.orders);
-  els.contagemOrdens.textContent = result.errors.orders ? "" : ` (${formatCount(result.orders.length)})`;
-  els.contagemTrades.textContent = result.errors.trades ? "" : ` (${formatCount(result.trades.length)})`;
-  rememberNames(result.orders, result.trades);
-
-  const anyList = result.orders.length + result.trades.length > 0 || failed.length === 0;
-  els.estado.hidden = anyList;
-  if (!anyList) {
-    els.estado.className = "state";
-    els.estado.replaceChildren(el("p", {}, "A API não devolveu ordens nem trades com esses filtros."));
-  }
-
-  els.atualizado.textContent = state.updatedAt
-    ? `Atualizado às ${formatTime(state.updatedAt)} (horário de Brasília).`
-    : "";
-}
-
-function renderNotices(result) {
-  const parts = [];
-  if (result.errors.orders) parts.push(result.errors.orders.message);
-  if (result.errors.trades) parts.push(result.errors.trades.message);
-  for (const mode of result.modes || []) {
-    const error = result.errors.summaries?.[mode];
-    if (error) parts.push(error.message);
-  }
-  els.avisoParcial.hidden = parts.length === 0;
-  els.avisoParcial.textContent = parts.join(" ");
-}
-
-function renderTotals(result) {
-  const modes = result.modes?.length ? result.modes : REPORT_MODES;
-  let anyDerived = false;
-  const blocks = modes.map((mode) => {
-    const block = totalsForMode(mode, result);
-    if (block.derived) anyDerived = true;
-    return modeBlock(mode, block.summary);
-  });
-  els.totais.replaceChildren(...blocks);
-  els.notaTotais.textContent = totalsNote(result, anyDerived);
-}
-
-function totalsForMode(mode, result) {
-  const summary = result.summaries?.[mode];
-  if (summaryHasNumbers(summary)) return { summary, derived: Boolean(summary.derived) };
-  if (!result.errors.trades) {
-    const trades = result.trades.filter((trade) => trade.mode === mode);
-    return { summary: deriveSummary(trades), derived: true };
-  }
-  return { summary: emptySummary(), derived: false };
-}
-
-function totalsNote(result, anyDerived) {
-  const many = (result.modes || []).length > 1;
-  if (result.example && anyDerived) {
-    return many
-      ? "Totais de exemplo somados na tela, cada modo em separado. Não são do bot."
-      : "Totais de exemplo somados na tela para este modo. Não são do bot.";
-  }
-  if (result.example) return "Totais de exemplo, separados por modo. Não são do bot.";
-  if (anyDerived) {
-    return "Onde a API não mandou o resumo, a soma foi feita nesta tela só com os trades daquele modo. Continua aproximada e sem taxa.";
-  }
-  return "Totais enviados pela API, um modo de cada vez. Simulado não entra no ao vivo.";
-}
-
-function modeBlock(mode, summary) {
-  const winRate = formatWinRate(summary.winRate);
-  const winBits = [];
-  if (summary.winningTrades != null) winBits.push(`${formatCount(summary.winningTrades)} com ganho`);
-  if (summary.losingTrades != null) winBits.push(`${formatCount(summary.losingTrades)} com perda`);
-  const detail = [winRate ? `Taxa de acerto ${winRate}` : null, winBits.join(" · ")].filter(Boolean).join(" · ");
-
-  return el("section", { class: `mode-block mode-${mode}` }, [
-    el("h3", { class: "mode-title" }, formatMode(mode)),
-    el("div", { class: "totals" }, [
-      totalCard("Ganho", formatQuoteMagnitude(summary.gainsQuote, { signed: "gain" }), "positive", "pnl positivo, em USDT."),
-      totalCard("Perda", formatQuoteMagnitude(summary.lossesQuote, { signed: "loss" }), "negative", "Valor absoluto do pnl negativo."),
-      totalCard("Líquido", formatQuoteMagnitude(summary.netQuote), toneForNumber(summary.netQuote), "Soma de todos os pnl deste modo."),
-      totalCard("Trades fechados", formatCount(summary.closedTrades), "flat", detail || "Trade zero não entra em ganho nem em perda."),
-    ]),
-  ]);
-}
-
-function renderEmptyTotals() {
-  els.totais.replaceChildren(
-    el("p", { class: "hint" }, "Ganho, perda e líquido aparecem separados: simulado, testnet e ao vivo."),
-  );
-}
-
-function totalCard(label, value, tone, detail) {
-  return el("article", { class: `total tone-${tone}` }, [
-    el("p", { class: "total-label" }, label),
-    el("p", { class: "total-value" }, value),
-    detail ? el("p", { class: "total-detail" }, detail) : null,
-  ]);
-}
-
-function renderList(container, records, kind, error, orders) {
-  container.replaceChildren();
-  if (error) {
-    container.append(
-      el("div", { class: "state state-error" }, [
-        el("h3", {}, kind === "order" ? "Ordens indisponíveis" : "Trades indisponíveis"),
-        el("p", {}, error.message),
-      ]),
-    );
-    return;
-  }
-  if (records.length === 0) {
-    container.append(
-      el("div", { class: "state" }, [
-        el("h3", {}, kind === "order" ? "Nenhuma ordem" : "Nenhum trade fechado"),
-        el(
-          "p",
-          {},
-          kind === "order"
-            ? "Nenhuma ordem com esses filtros. Se o bot ainda não enviou eventos, a lista fica vazia."
-            : "Nenhum trade fechado com esses filtros.",
-        ),
-      ]),
-    );
-    return;
-  }
-
-  for (const record of records) {
-    container.append(kind === "trade" ? renderTradeCard(record, orders) : renderRecord(record, kind));
-  }
-}
-
-function renderRecord(record, kind) {
-  const title = record.symbol || "Par não informado";
-  const topEnd =
-    kind === "trade"
-      ? renderPnl(record)
-      : el("p", { class: "status-slot" }, [pill(formatStatus(record.status), statusClass(record.status))]);
-
-  const facts =
-    kind === "trade"
-      ? [
-          fact("Mercado", formatMarket(record.market)),
-          fact("Estratégia", record.strategy || "—"),
-          fact("Lado", formatSide(record)),
-          fact("Quantidade", formatAmount(record.quantity)),
-          fact("Entrada", formatAmount(record.entryPrice)),
-          fact("Saída", formatAmount(record.exitPrice)),
-          fact("Modo", pill(formatMode(record.mode), `pill pill-${record.mode || "unknown"}`)),
-          fact("Fechamento", formatCloseReason(record.closeReason)),
-          fact("Preço de saída", formatExitSource(record.exitPriceSource)),
-        ]
-      : [
-          fact("Mercado", formatMarket(record.market)),
-          fact("Estratégia", record.strategy || "—"),
-          fact("Função", formatRole(record.role)),
-          fact("Lado", formatSide(record)),
-          fact("Tipo", formatOrderType(record.orderType)),
-          fact("Quantidade", formatAmount(record.quantity)),
-          fact("Preço", formatPrice(record.price)),
-          fact("Modo", pill(formatMode(record.mode), `pill pill-${record.mode || "unknown"}`)),
-          fact("Status", pill(formatStatus(record.status), statusClass(record.status))),
-        ];
-
-  if (kind === "order" && record.stopPrice != null) {
-    facts.push(fact("Gatilho", formatAmount(record.stopPrice)));
-  }
-
-  const article = el("article", { class: `record record-${kind}` }, [
-    el("div", { class: "record-top" }, [
-      el("div", {}, [
-        el("h3", {}, title),
-        el("p", { class: "when" }, [
-          el(
-            "time",
-            { datetime: record.occurredAt ? record.occurredAt.toISOString() : undefined },
-            formatTime(record.occurredAt),
-          ),
-          " · horário de Brasília",
-        ]),
-      ]),
-      topEnd,
-    ]),
-    el("dl", { class: "facts" }, facts),
-  ]);
-
-  if (kind === "trade") {
-    article.append(el("p", { class: "caveat" }, tradeCaveat(record)));
-  }
-
-  const extra = extraLines(record);
-  if (extra.length) {
-    article.append(
-      el("details", { class: "ids" }, [el("summary", {}, "Identificadores"), ...extra.map((line) => el("p", {}, line))]),
-    );
-  }
-  return article;
-}
-
-function tradeCaveat(record) {
-  const parts = [];
-  if (record.feesIncluded === true) {
-    parts.push("Aproximado. No simulado, a taxa estimada já entrou neste valor.");
-  } else if (record.approximate !== false || record.feesIncluded === false) {
-    parts.push("Aproximado, sem a taxa da corretora.");
-  }
-  if (String(record.exitPriceSource).toLowerCase() === "candle") {
-    parts.push("A saída usa o fechamento da vela, não o negócio na corretora.");
-  }
-  return parts.join(" ");
-}
-
-function renderPnl(record) {
-  const percent = formatPercent(record.pnlPercent);
-  const lines = [el("strong", {}, formatQuoteMagnitude(record.pnlQuote))];
-  if (percent) {
-    lines.push(el("span", { class: "pct" }, percent));
-  } else if (record.entryPrice == null || record.exitPrice == null) {
-    lines.push(el("span", { class: "pct missing" }, "Sem entrada e saída para o %"));
-  } else {
-    lines.push(el("span", { class: "pct missing" }, "Percentual indisponível"));
-  }
-  return el("p", { class: `pnl tone-${toneForNumber(record.pnlQuote)}` }, lines);
-}
-
-function extraLines(record) {
-  const lines = [];
-  if (record.id) lines.push(`Evento: ${record.id}`);
-  if (record.clientOrderId) lines.push(`Cliente: ${record.clientOrderId}`);
-  if (record.exchangeOrderId) lines.push(`Corretora: ${record.exchangeOrderId}`);
-  if (record.entryClientOrderId) lines.push(`Entrada: ${record.entryClientOrderId}`);
-  if (record.exitClientOrderId) lines.push(`Saída: ${record.exitClientOrderId}`);
-  if (record.reduceOnly) lines.push("Só reduz a posição.");
-  if (record.closePosition) lines.push("Fecha a posição inteira.");
-  return lines;
-}
-
-function fact(label, value) {
-  return el("div", {}, [el("dt", {}, label), el("dd", {}, value)]);
-}
-
-function pill(text, className) {
-  return el("span", { class: className }, text);
-}
-
-function statusClass(status) {
-  const key = String(status || "").toUpperCase();
-  if (key === "FILLED" || key === "CLOSED") return "pill pill-ok";
-  if (key === "SIMULATED") return "pill pill-dry_run";
-  if (key === "CANCELED" || key === "CANCELLED" || key === "REJECTED" || key === "EXPIRED") return "pill pill-bad";
-  if (key === "UNKNOWN") return "pill pill-wait";
-  if (key === "PARTIALLY_FILLED" || key === "NEW") return "pill pill-wait";
-  return "pill";
-}
-
-function fillSuggestions() {
-  fillDataList(els.listaPares, unique([...state.knownSymbols]));
-  fillDataList(els.listaEstrategias, unique([...state.knownStrategies]));
-}
-
-function unique(values) {
-  return [...new Set(values.map((value) => String(value || "").trim()).filter(Boolean))].sort((a, b) =>
-    a.localeCompare(b, "pt-BR"),
-  );
-}
-
-function fillDataList(list, values) {
-  list.replaceChildren(...values.map((value) => el("option", { value })));
+function resetData() {
+  state.controller?.abort();
+  state.overview = null;
+  state.timeline = [];
+  state.cursor = { before: null, beforeId: "", done: true };
+  state.freshIds.clear();
+  state.error = null;
+  state.polls = 0;
+  state.daily.clear();
+  state.chartCandles = null;
 }
 
 function renderSource() {
-  updateExampleButton();
-  if (state.localExample) {
-    els.fonte.textContent = "Mostrando dados de exemplo desta página, sem chamar a API.";
-    return;
-  }
-  if (!state.apiBaseUrl) {
-    els.fonte.textContent = "Nenhum endereço configurado.";
-    return;
-  }
-  const origins = {
-    query: "Endereço deste link",
-    browser: "Endereço salvo neste navegador",
-    file: "Endereço do arquivo js/config.js",
-  };
-  els.fonte.textContent = `${origins[state.urlOrigin] || "Endereço em uso"}: ${state.apiBaseUrl}`;
+  const where = {
+    query: "Endereço vindo do link (?api=).",
+    browser: "Endereço salvo neste navegador.",
+    file: "Endereço padrão do painel (js/config.js).",
+    none: "Nenhum endereço configurado.",
+  }[state.urlOrigin];
+  els.fonte.textContent = state.apiBaseUrl ? `${where} ${state.apiBaseUrl}` : where;
+  els.exemplo.setAttribute("aria-pressed", String(state.example));
+  els.exemplo.textContent = state.example ? "Sair dos dados de exemplo" : "Ver dados de exemplo";
 }
 
-function updateExampleButton() {
-  els.botaoExemplo.textContent = state.localExample ? "Sair dos dados de exemplo" : "Ver dados de exemplo";
-  els.botaoExemplo.setAttribute("aria-pressed", state.localExample ? "true" : "false");
+/* ---------- ciclo de atualização ---------- */
+
+function tick() {
+  if (document.hidden) return;
+  const left = Math.max(0, Math.ceil((state.nextAt - Date.now()) / 1000));
+  els.contagem.textContent = state.busy ? "…" : `${left}s`;
+  if (!state.busy && state.nextAt && Date.now() >= state.nextAt) poll(false);
+  // As idades ("há 40 s") andam sozinhas, sem buscar de novo.
+  if (state.overview && Date.now() % 5000 < 1000) renderStatus();
 }
 
-function hideStory() {
-  markSeq += 1;
-  els.secaoStatus.hidden = true;
-  els.statusBot.replaceChildren();
-  els.secaoPosicoes.hidden = true;
-  els.listaPosicoes.replaceChildren();
-  els.secaoResumo.hidden = true;
-  els.resumoDia.replaceChildren();
-}
-
-function renderStatus(result) {
-  els.secaoStatus.hidden = false;
-  const instances = result.status?.instances || [];
-  if (result.statusError || instances.length === 0) {
-    els.statusBot.replaceChildren(
-      el(
-        "p",
-        { class: "hint" },
-        "A versão ainda não foi informada pelo bot. O restante do painel segue normal.",
-      ),
-    );
-    return;
-  }
-  const now = new Date();
-  els.statusBot.replaceChildren(...instances.map((instance) => renderInstance(instance, now)));
-}
-
-function renderInstance(instance, now) {
-  const online = isInstanceOnline(instance, now);
-  const commit = shortCommit(instance.commit);
-  const href = commitUrl(instance.commit);
-  const rows = [];
-  if (instance.version) rows.push(fact("Versão", instance.version));
-  if (commit) {
-    rows.push(
-      fact(
-        "Commit",
-        href
-          ? el("a", { href, rel: "noreferrer noopener", target: "_blank" }, `${commit} (abre no GitHub)`)
-          : commit,
-      ),
-    );
-  }
-  if (instance.builtAt) rows.push(fact("Montado em", `${formatTime(instance.builtAt)} (horário de Brasília)`));
-  if (instance.startedAt) rows.push(fact("No ar desde", `${formatTime(instance.startedAt)} (horário de Brasília)`));
-  if (instance.uptimeSeconds != null) {
-    rows.push(fact("Tempo ligado", formatDuration(instance.uptimeSeconds * 1000) || "—"));
-  }
-  rows.push(fact("Visto por último", describeLastSeen(instance, now)));
-  if (instance.mode) rows.push(fact("Modo", formatMode(instance.mode)));
-  const config = [instance.configName, instance.configSource].filter(Boolean).join(" · ");
-  if (config) rows.push(fact("Configuração", config));
-  if (instance.symbols?.length) rows.push(fact("Pares", instance.symbols.join(", ")));
-
-  const name = instance.instance ? ` · ${instance.instance}` : "";
-  return el("article", { class: "status-card" }, [
-    el("p", { class: "presence" }, [
-      el("span", { class: online ? "dot dot-on" : "dot dot-off", "aria-hidden": "true" }),
-      `${online ? "No ar" : "Sem sinal"}${name}`,
-    ]),
-    el("dl", { class: "status-list" }, rows),
-  ]);
-}
-
-function renderOpenPositions(result) {
-  els.secaoPosicoes.hidden = false;
-  const filters = readUiFilters();
-  const dated = Boolean(filters.from || filters.to);
-  els.notaPosicoes.textContent = dated
-    ? "Entrada que ainda não teve saída neste recorte. Com filtro de data, uma saída fora do período pode fazer uma operação antiga parecer aberta. O stop costuma ficar perto de 1,5 vez o ATR e o alvo perto de 2 vezes, limitado entre 0,5% e 2%. Depois de um stop, o bot espera 3 velas."
-    : "Entrada que ainda não teve saída. O stop costuma ficar perto de 1,5 vez o ATR e o alvo perto de 2 vezes, limitado entre 0,5% e 2% do preço. Depois de um stop, o bot espera 3 velas antes de entrar de novo.";
-
-  if (result.errors.orders) {
-    els.listaPosicoes.replaceChildren(
-      el("p", {}, `Sem as ordens não dá para saber o que ainda está aberto. ${result.errors.orders.message}`),
-    );
-    return;
-  }
-  if (result.errors.trades) {
-    els.listaPosicoes.replaceChildren(
-      el(
-        "p",
-        {},
-        `Os trades não carregaram, então uma operação já fechada poderia parecer aberta. ${result.errors.trades.message}`,
-      ),
-    );
-    return;
-  }
-
-  const positions = deriveOpenPositions(result.orders, result.trades);
-  if (positions.length === 0) {
-    els.listaPosicoes.replaceChildren(
-      el(
-        "p",
-        { class: "hint" },
-        "Nenhuma posição aberta neste recorte. Quando o bot entra e ainda não saiu, o card aparece aqui.",
-      ),
-    );
-    return;
-  }
-
-  markSeq += 1;
-  const seq = markSeq;
-  els.listaPosicoes.replaceChildren(...positions.map(renderPosition));
-  fillMarks(positions, seq);
-}
-
-function renderPosition(position) {
-  const story = describeOpenPosition(position);
-  const size = describePositionSize(position);
-  return el("article", { class: "record" }, [
-    el("h3", {}, position.symbol || "Par não informado"),
-    el("p", { class: "story" }, story.lead),
-    el("p", { class: "story" }, story.stopSentence),
-    el("p", { class: "story" }, story.targetSentence),
-    size ? el("p", { class: "aside" }, size) : null,
-    el("div", { class: "badges" }, [
-      badge(formatMarket(position.market), marketTip(position.market)),
-      badge(position.strategy || "Estratégia", strategyTip(position.strategy)),
-      badge(formatMode(position.mode), modeTip(position.mode)),
-    ]),
-    el("p", { class: "aside unrealized", "data-mark": position.key, hidden: true }),
-  ]);
-}
-
-async function fillMarks(positions, seq) {
-  const jobs = new Map();
-  for (const position of positions) {
-    const url = publicTickerUrl(position.symbol, position.market, position.mode);
-    if (!url || jobs.has(url)) continue;
-    jobs.set(
-      url,
-      fetch(url, { cache: "no-store", credentials: "omit" })
-        .then(async (response) => (response.ok ? markFromTicker(await response.json()) : null))
-        .catch(() => null),
-    );
-  }
-
-  const prices = new Map();
-  await Promise.all(
-    [...jobs.entries()].map(async ([url, job]) => {
-      prices.set(url, await job);
-    }),
-  );
-  if (seq !== markSeq) return;
-
-  for (const position of positions) {
-    const url = publicTickerUrl(position.symbol, position.market, position.mode);
-    const mark = url ? prices.get(url) : null;
-    const view = mark == null ? null : describeUnrealized(position, mark);
-    if (!view) continue;
-    const node = els.listaPosicoes.querySelector(`[data-mark="${CSS.escape(position.key)}"]`);
-    if (!node) continue;
-    node.hidden = false;
-    node.className = `aside unrealized tone-${view.tone}`;
-    node.textContent = view.text;
-  }
-}
-
-function renderDaySummary(result) {
-  els.secaoResumo.hidden = false;
-  if (result.errors.trades) {
-    els.resumoDia.replaceChildren(
-      el("p", {}, `Os trades não carregaram, então o resumo do dia fica de fora. ${result.errors.trades.message}`),
-    );
-    return;
-  }
-  const filters = readUiFilters();
-  const scope = filters.from || filters.to ? "range" : "today";
-  const modes = result.modes?.length ? result.modes : REPORT_MODES;
-  els.resumoDia.replaceChildren(
-    ...modes.map((mode) => {
-      const trades = result.trades.filter((trade) => trade.mode === mode);
-      const story = describeDay(trades, {
-        now: new Date(),
-        scope,
-        modeLabel: formatMode(mode).toLowerCase(),
-      });
-      return renderDayBlock(story, formatMode(mode));
-    }),
-  );
-}
-
-function renderDayBlock(story, title) {
-  const children = [el("h3", {}, title), el("p", { class: "story" }, story.lead)];
-  if (story.weight) children.push(el("p", { class: "story" }, story.weight));
-  if (!story.empty) {
-    if (story.pairs.length) {
-      children.push(
-        el("div", {}, [
-          el("p", { class: "hint" }, "Por par"),
-          el("ul", { class: "plain-list" }, story.pairs.map((line) => el("li", {}, line))),
-        ]),
-      );
+async function poll(force) {
+  if (state.busy && !force) return;
+  state.controller?.abort();
+  const controller = new AbortController();
+  state.controller = controller;
+  state.busy = true;
+  els.atualizar.dataset.busy = "true";
+  try {
+    if (state.example) loadExample();
+    else await loadLive(controller.signal);
+    state.error = null;
+    state.lastOk = new Date();
+    const pricesDue = state.polls % PRICE_EVERY === 0;
+    state.polls += 1;
+    renderAll();
+    if (pricesDue) await loadDaily(controller.signal);
+    await loadChart({ quiet: true });
+  } catch (error) {
+    if (error?.name === "AbortError") return;
+    state.error = error;
+    renderNotices();
+    if (!state.overview) renderEmpty();
+  } finally {
+    if (state.controller === controller) {
+      state.busy = false;
+      els.atualizar.dataset.busy = "false";
+      state.nextAt = Date.now() + REFRESH_MS;
     }
-    if (story.reasons.length) {
-      children.push(
-        el("div", {}, [
-          el("p", { class: "hint" }, "Por motivo da saída"),
-          el("ul", { class: "plain-list" }, story.reasons.map((line) => el("li", {}, line))),
-        ]),
-      );
-    }
-    const max = Math.max(...story.hours.map((hour) => hour.count), 0);
-    const bars = story.hours.map((hour) => {
-      const height = hour.count === 0 || max === 0 ? 2 : Math.max(8, Math.round((hour.count / max) * 64));
-      const tone = hour.count === 0 ? "" : hour.net > 0 ? "up" : hour.net < 0 ? "down" : "flat";
-      const net = hour.netKnown ? formatQuoteMagnitude(hour.net) : "sem resultado";
-      const count = hour.count === 1 ? "1 operação" : `${hour.count} operações`;
-      return el("span", {
-        class: `hour-bar ${tone}`.trim(),
-        style: `height:${height}px`,
-        title: `${hour.label}: ${count}, líquido ${net}`,
-      });
+  }
+}
+
+function loadExample() {
+  if (state.overview?.example) return;
+  const sample = sampleLive(new Date());
+  state.overview = { ...normalizeOverview(sample.overview), example: true };
+  state.timeline = sample.timeline.items.map(normalizeTimelineItem).filter(Boolean);
+  state.cursor = { before: null, beforeId: "", done: true };
+  state.legacy = false;
+}
+
+async function loadLive(signal) {
+  if (!state.apiBaseUrl) throw new Error("Configure o endereço da API em Conexão com a API.");
+  const first = !state.overview;
+  const result = await fetchOverview(state.apiBaseUrl, { mode: state.mode, signal });
+  const previousIds = new Set(state.timeline.map((i) => i.id));
+  state.overview = result.overview;
+  state.legacy = result.overview.source === "legacy";
+  if (state.legacy) {
+    state.timeline = result.timeline;
+    state.cursor = { before: null, beforeId: "", done: true };
+  } else if (first || !state.timeline.length) {
+    const page = await fetchTimeline(state.apiBaseUrl, { mode: state.overview.mode, limit: 1000, signal });
+    state.timeline = page.items;
+    state.cursor = { before: page.nextBefore, beforeId: page.nextBeforeId, done: !page.nextBefore };
+  } else {
+    const after = newestTime(state.timeline);
+    const page = await fetchTimeline(state.apiBaseUrl, { mode: state.overview.mode, after, limit: 200, signal });
+    state.timeline = mergeTimeline(state.timeline, page.items, 5000);
+  }
+  state.freshIds = first ? new Set() : new Set(state.timeline.filter((i) => !previousIds.has(i.id)).map((i) => i.id));
+}
+
+async function loadOlder() {
+  if (state.cursor.done || state.example || state.legacy) return;
+  els.maisLinha.disabled = true;
+  try {
+    const page = await fetchTimeline(state.apiBaseUrl, {
+      mode: state.overview?.mode,
+      before: state.cursor.before,
+      beforeId: state.cursor.beforeId,
+      limit: 500,
     });
-    const spoken = story.hours
-      .filter((hour) => hour.count > 0)
-      .map((hour) => {
-        const net = hour.netKnown ? formatQuoteMagnitude(hour.net) : "sem resultado";
-        const count = hour.count === 1 ? "1 operação" : `${hour.count} operações`;
-        return el("li", {}, `${hour.label}: ${count}, líquido ${net}`);
-      });
-    children.push(
-      el("p", { class: "hint hour-caption" }, story.hourCaption),
-      el("div", { class: "hour-strip", "aria-hidden": "true" }, bars),
-      el("div", { class: "hour-labels", "aria-hidden": "true" }, story.hours.map((hour) => el("span", {}, hour.hour % 6 === 0 ? hour.label : ""))),
-      spoken.length ? el("ul", { class: "sr-only" }, spoken) : null,
-    );
+    state.timeline = mergeTimeline(state.timeline, page.items, 20000);
+    state.cursor = { before: page.nextBefore, beforeId: page.nextBeforeId, done: !page.nextBefore };
+    renderTimeline();
+    renderTable();
+  } catch (error) {
+    state.error = error;
+    renderNotices();
+  } finally {
+    els.maisLinha.disabled = false;
   }
-  return el("section", { class: "mode-story" }, children);
 }
 
-function renderTradeCard(record, orders) {
-  const story = describeTrade(record, entryOrderForTrade(orders, record));
-  const numbers = [el("span", { class: "nums" }, story.resultQuote)];
-  if (story.resultPercent) numbers.push(document.createTextNode(" "), el("span", { class: "nums" }, `(${story.resultPercent})`));
+/* ---------- preços ---------- */
 
-  const article = el("article", { class: "record record-trade" }, [
-    el("div", { class: "record-top" }, [
-      el("div", {}, [
-        el("h3", {}, record.symbol || "Par não informado"),
-        el("p", { class: "when" }, [
-          el(
-            "time",
-            { datetime: record.occurredAt ? record.occurredAt.toISOString() : undefined },
-            formatTime(record.occurredAt),
-          ),
-          " · horário de Brasília",
-        ]),
-      ]),
-      el("p", { class: `pnl tone-${story.tone}` }, [
-        el("strong", {}, story.resultQuote),
-        story.resultPercent ? el("span", { class: "pct" }, story.resultPercent) : null,
-      ]),
-    ]),
-    el("p", { class: "story" }, story.lead),
-    el("p", { class: `result-line tone-${story.tone}` }, [document.createTextNode("Resultado: "), ...numbers]),
-    story.flatNote ? el("p", { class: "aside" }, story.flatNote) : null,
-    story.priceMove ? el("p", { class: "aside" }, story.priceMove) : null,
-    story.feeNote ? el("p", { class: "aside" }, story.feeNote) : null,
-    story.duration ? el("p", { class: "duration" }, story.duration) : null,
-    el("div", { class: "badges" }, [
-      badge(formatMarket(record.market), marketTip(record.market)),
-      badge(record.strategy || "Estratégia", strategyTip(record.strategy)),
-      badge(formatMode(record.mode), modeTip(record.mode)),
+function pairList() {
+  const ov = state.overview;
+  if (!ov) return [];
+  const seen = new Set();
+  const out = [];
+  for (const p of ov.pairs) {
+    if (!p.symbol || seen.has(p.symbol)) continue;
+    seen.add(p.symbol);
+    const pos = ov.positions.find((x) => x.symbol === p.symbol && !x.stale) || ov.positions.find((x) => x.symbol === p.symbol);
+    out.push({ ...p, market: p.market || pos?.market || defaultMarket(), position: pos || null });
+  }
+  return out;
+}
+
+function defaultMarket() {
+  const markets = (state.overview?.pairs || []).map((p) => p.market).filter(Boolean);
+  return markets[0] || "spot";
+}
+
+function isActive(symbol) {
+  const symbols = state.overview?.instance?.symbols || [];
+  return !symbols.length || symbols.includes(symbol);
+}
+
+async function loadDaily(signal) {
+  const pairs = pairList().filter((p) => isActive(p.symbol) || p.position);
+  await Promise.all(
+    pairs.map(async (p) => {
+      const key = `${p.symbol}|${p.market}`;
+      try {
+        const data = state.example
+          ? { candles: sampleCandles(p.symbol, "1d"), source: "exemplo" }
+          : await fetchKlines(p.symbol, p.market, "1d", { signal, limit: DAILY_LIMIT });
+        state.daily.set(key, data);
+      } catch (error) {
+        if (error?.name === "AbortError") throw error;
+      }
+    }),
+  );
+  renderPairs();
+  renderKpis();
+}
+
+function dailyFor(pair) {
+  return state.daily.get(`${pair.symbol}|${pair.market}`) || null;
+}
+
+function lastPrice(pair) {
+  const sameChart = state.selected === pair.symbol && state.chartCandles?.length ? state.chartCandles.at(-1).close : null;
+  if (sameChart != null) return sameChart;
+  return dailyFor(pair)?.candles.at(-1)?.close ?? null;
+}
+
+function bandInfo(pair) {
+  const daily = dailyFor(pair);
+  if (!daily) return null;
+  const sig = signalsFor(state.overview.signals, pair.symbol).regime;
+  const plan = planFor(pair.symbol, sig);
+  const ma = sma(daily.candles, plan.period);
+  if (!ma.length) return { plan, missing: true };
+  const price = lastPrice(pair);
+  const lastClosed = daily.candles.filter((c) => c.closed !== false).at(-1);
+  return { plan, ma: ma.at(-1).value, price, close: lastClosed?.close, position: bandPosition(lastClosed?.close, ma.at(-1).value, plan.bandPct), live: bandPosition(price, ma.at(-1).value, plan.bandPct) };
+}
+
+/* ---------- desenho ---------- */
+
+function renderAll() {
+  renderStatus();
+  renderNotices();
+  renderKpis();
+  renderPairs();
+  renderChartTabs();
+  renderPerformance();
+  renderTimeline();
+  renderTable();
+}
+
+function renderEmpty() {
+  els.kpis.replaceChildren();
+  els.pares.replaceChildren(el("p", { class: "waiting" }, "Sem dados ainda."));
+}
+
+function renderStatus() {
+  const ov = state.overview;
+  if (!ov) return;
+  const now = new Date();
+  const inst = ov.instance;
+  const nodes = [];
+  if (!inst) {
+    nodes.push(el("span", { class: "pill pill-wait" }, [el("span", { class: "dot" }), "Bot sem sinal de vida"]));
+  } else if (ov.online) {
+    nodes.push(el("span", { class: "pill pill-on" }, [el("span", { class: "dot" }), "Bot no ar"]));
+  } else {
+    nodes.push(el("span", { class: "pill pill-off" }, [el("span", { class: "dot" }), `Bot parado · último sinal ${formatAgo(inst.lastSeen, now)}`]));
+  }
+  nodes.push(chip(formatMode(ov.mode), "chip-gold", "i-cpu"));
+  if (inst) {
+    const commit = shortCommit(inst.commit) || shortCommit(inst.version);
+    const url = commitUrl(inst.commit) || commitUrl(inst.version);
+    const label = inst.version && inst.version !== commit ? `${inst.version}${commit ? ` · ${commit}` : ""}` : commit || inst.version || "versão ?";
+    nodes.push(url ? el("span", { class: "chip" }, [el("a", { href: url, target: "_blank", rel: "noopener" }, label)]) : chip(label));
+    if (ov.online && inst.startedAt) nodes.push(chip(`rodando ${formatDuration(now - inst.startedAt) || "agora"}`, "", "i-clock"));
+    if (ov.online) nodes.push(chip(`último sinal ${formatAgo(inst.lastSeen, now)}`, "", "i-pulse"));
+  }
+  if (ov.lastEventAt) nodes.push(chip(`última ordem ou trade ${formatAgo(ov.lastEventAt, now)}`));
+  els.status.replaceChildren(...nodes);
+  if (els.modo.value !== state.mode) els.modo.value = state.mode;
+}
+
+function renderNotices() {
+  const out = [];
+  const ov = state.overview;
+  if (state.example) {
+    out.push(notice("info", "i-info", "Dados de exemplo", "Inventados para mostrar a tela, inclusive estado do mercado, freio de notícias e CDI, que o bot ainda não manda. Não são operações do bot.", state.apiBaseUrl ? ["Ver dados reais", () => setExample(false)] : null));
+  }
+  if (state.error) {
+    const when = state.lastOk ? ` Os números abaixo são de ${formatAgo(state.lastOk)}.` : "";
+    out.push(notice("danger", "i-alert", "Não deu para atualizar", `${state.error.message || state.error}${when}`, ["Tentar de novo", () => poll(true)]));
+  }
+  if (ov && state.legacy) {
+    out.push(notice("info", "i-info", "Modo compatível", "A API publicada ainda não tem as rotas novas, então o painel monta tudo com as rotas antigas. Os sinais de mercado, freio e CDI aparecem depois do deploy da API nova."));
+  }
+  if (ov && ov.instance && !ov.online && !state.example) {
+    out.push(notice("warn", "i-alert", "O bot não está mandando sinal de vida", `O último heartbeat chegou ${formatAgo(ov.instance.lastSeen)}. Sem o bot no ar não entram ordens novas${ov.mode === "dry_run" ? ", e no simulado as posições abertas somem quando ele reinicia" : ""}.`));
+  }
+  const stale = ov?.positions.filter((p) => p.stale) || [];
+  if (stale.length) {
+    out.push(notice("warn", "i-alert", `${stale.length === 1 ? "Uma posição" : `${stale.length} posições`} talvez não exista mais`, `${stale.map((p) => p.symbol).join(", ")}: ${STALE_TEXT[stale[0].staleReason] || "entrada antiga sem saída registrada."} Elas ficam fora do resultado aberto.`));
+  }
+  for (const pair of pairList()) {
+    const brake = brakeState(signalsFor(ov.signals, pair.symbol).news_brake);
+    if (brake.state === "blocking" || brake.state === "would_block") {
+      const d = brake.signal.data;
+      const what = brake.state === "blocking" ? "bloqueia compras novas" : "bloquearia compras novas (ainda só registra)";
+      out.push(notice(brake.state === "blocking" ? "danger" : "warn", "i-brake", `Freio de notícias em ${pair.symbol}: ${what}`, `${d.headline || "Notícia grave"}${d.source ? ` (${d.source})` : ""}${brake.until ? `. Solta ${formatWhen(brake.until)} se não vier outra notícia grave.` : "."}`));
+    }
+  }
+  els.avisos.replaceChildren(...out);
+}
+
+function notice(tone, icon, title, text, action) {
+  const children = [svg(icon), el("div", {}, [el("strong", {}, title), el("p", {}, text)])];
+  if (action) {
+    const button = el("button", { type: "button", class: "button button-ghost" }, action[0]);
+    button.addEventListener("click", action[1]);
+    children.push(button);
+  }
+  return el("div", { class: `notice notice-${tone}`, role: tone === "danger" ? "alert" : null }, children);
+}
+
+function mainQuote() {
+  const quotes = new Set(pairList().map((p) => quoteOf(p.symbol)).filter(Boolean));
+  return quotes.size === 1 ? [...quotes][0] : "USDT";
+}
+
+function renderKpis() {
+  const ov = state.overview;
+  if (!ov) return;
+  const q = mainQuote();
+  const t = ov.totals;
+  const open = ov.positions.filter((p) => !p.stale);
+  let openPnl = 0;
+  let priced = 0;
+  for (const pos of open) {
+    const pair = pairList().find((p) => p.symbol === pos.symbol);
+    const u = pair ? unrealized(pos, lastPrice(pair)) : null;
+    if (u) {
+      openPnl += u.value;
+      priced += 1;
+    }
+  }
+  const winPct = t.closed ? (t.winning / t.closed) * 100 : 0;
+  const cards = [
+    kpi("i-wave", "Resultado fechado", formatMoney(t.net, q, { signed: true }), tone(t.net), `${formatMoney(t.gains, q)} ganhos · ${formatMoney(t.losses, q)} perdas`),
+    kpi("i-clock", "Hoje", formatMoney(ov.today.net, q, { signed: true }), tone(ov.today.net), ov.today.closed ? `${formatCount(ov.today.closed)} trades fechados hoje` : "Nenhum trade fechado hoje"),
+    kpi("i-check", "Trades fechados", formatCount(t.closed), "", t.closed ? `${formatWinRate(t.winRate) || "—"} de acerto · ${t.winning} ganhos, ${t.losing} perdas` : "Ainda sem trade fechado", t.closed ? winPct : null),
+    kpi("i-entry", "Posições abertas", formatCount(open.length), "", open.length ? (priced ? `Resultado aberto ${formatMoney(openPnl, q, { signed: true })}` : "Buscando preço…") : "Nenhuma posição aberta", null, priced ? tone(openPnl) : ""),
+    kpi("i-pulse", "Última ordem ou trade", ov.lastEventAt ? formatAgo(ov.lastEventAt) : "—", "", ov.lastEventAt ? formatWhen(ov.lastEventAt) : "Nada gravado ainda"),
+  ];
+  els.kpis.replaceChildren(...cards);
+}
+
+function kpi(icon, label, value, valueTone, detail, bar = null, detailTone = "") {
+  const kids = [el("span", { class: "kpi-label" }, [svg(icon), label]), el("span", { class: `kpi-value ${valueTone}` }, value), el("span", { class: `kpi-detail ${detailTone}` }, detail)];
+  if (bar != null) kids.push(el("span", { class: "kpi-bar", "aria-hidden": "true" }, el("span", { style: `width:${bar.toFixed(1)}%` })));
+  return el("div", { class: "kpi" }, kids);
+}
+
+function renderPairs() {
+  const ov = state.overview;
+  if (!ov) return;
+  const pairs = pairList();
+  if (!pairs.length) {
+    els.pares.replaceChildren(el("p", { class: "waiting" }, "O bot ainda não informou pares nem gravou operações."));
+    return;
+  }
+  if (!state.selected || !pairs.some((p) => p.symbol === state.selected)) state.selected = pairs[0].symbol;
+  els.pares.replaceChildren(...pairs.map(pairCard));
+}
+
+function pairCard(pair) {
+  const ov = state.overview;
+  const q = quoteOf(pair.symbol);
+  const sigs = signalsFor(ov.signals, pair.symbol);
+  const price = lastPrice(pair);
+  const daily = dailyFor(pair);
+  const prevClose = daily?.candles.filter((c) => c.closed !== false).at(-1)?.close;
+  const change = price != null && prevClose ? ((price - prevClose) / prevClose) * 100 : null;
+  const active = isActive(pair.symbol);
+  const pos = pair.position;
+
+  const head = el("div", { class: "pair-head" }, [
+    el("span", { class: "coin", "data-asset": assetOf(pair.symbol) }, assetOf(pair.symbol).slice(0, 4)),
+    el("span", { class: "pair-name" }, [el("strong", {}, pair.symbol), el("span", {}, [formatMarket(pair.market), pair.strategy ? ` · ${pair.strategy}` : ""].join(""))]),
+    el("span", { class: "pair-price" }, [
+      el("strong", {}, price != null ? formatQuotePrice(price) : "—"),
+      el("span", { class: tone(change) }, change != null ? `${formatSignedPercent(change)} no dia` : daily ? "" : "buscando preço"),
     ]),
   ]);
 
-  const caveat = tradeCaveat(record);
-  if (caveat) article.append(el("p", { class: "caveat" }, caveat));
+  const chips = [];
+  const regime = sigs.regime ? REGIME_TEXT[sigs.regime.data.state] : null;
+  chips.push(regime ? chip(`Mercado: ${regime.label}`, `chip-${regime.tone}`, "i-wave", `${regime.text}. Atualizado ${formatAgo(sigs.regime.occurredAt)}.`) : chip("Mercado: aguardando o bot", "", "i-wave", "O bot ainda não manda o estado do mercado (alta, lateral ou queda)."));
+  const brake = brakeState(sigs.news_brake);
+  if (brake.state === "blocking") chips.push(chip("Freio: bloqueando compras", "chip-down", "i-brake"));
+  else if (brake.state === "would_block") chips.push(chip("Freio: só registrando", "chip-warn", "i-brake", "Bloquearia compras novas, mas o freio ainda está em teste e só registra."));
+  else if (brake.state === "alert") chips.push(chip("Freio: alerta", "chip-warn", "i-brake"));
+  else if (brake.state === "released") chips.push(chip("Freio: liberado", "chip-up", "i-brake"));
+  else chips.push(chip("Freio: sem alerta", "", "i-brake", "Nenhuma notícia grave registrada para este par."));
+  if (!active) chips.push(chip("Fora da configuração atual", "chip-warn", "i-info"));
 
-  article.append(
-    el("details", { class: "ids" }, [
-      el("summary", {}, "Números"),
-      el("dl", { class: "facts" }, tradeFacts(record)),
+  const blocks = [];
+  if (pos) {
+    const u = unrealized(pos, price);
+    const facts = [
+      ["Entrada", formatQuotePrice(pos.entryPrice)],
+      ["Stop", pos.stopPrice != null ? formatQuotePrice(pos.stopPrice) : "—"],
+      ["Quantidade", pos.quantity != null ? String(+pos.quantity.toFixed(8)).replace(".", ",") : "—"],
+      ["Desde", pos.since ? formatWhen(pos.since) : "—"],
+    ];
+    const kids = [
+      el("div", { class: "pair-block-title" }, [svg(pos.positionSide === "short" ? "i-exit" : "i-entry"), pos.positionSide === "short" ? "Vendido (short)" : "Comprado (long)", el("span", { class: `right ${pos.stale ? "faint" : tone(u?.value)}` }, u && !pos.stale ? `${formatMoney(u.value, q, { signed: true })} (${formatSignedPercent(u.pct)})` : "")]),
+      factList(facts),
+    ];
+    if (pos.stopPrice != null && price != null) kids.push(el("span", { class: "faint" }, `Stop a ${formatSignedPercent(((pos.stopPrice - price) / price) * 100)} do preço atual.`));
+    if (pos.stale) kids.push(el("span", { class: "stale-note" }, [svg("i-alert"), STALE_TEXT[pos.staleReason] || "Talvez não exista mais."]));
+    blocks.push(el("div", { class: `pair-block${pos.stale ? " stale" : ""}` }, kids));
+  } else {
+    blocks.push(el("div", { class: "pair-block" }, [el("div", { class: "pair-block-title" }, [svg("i-shield"), "Fora do mercado"]), el("span", { class: "faint" }, active ? "Sem posição aberta. O bot espera o sinal de entrada." : "Sem posição aberta.")]));
+  }
+
+  const info = active ? bandInfo(pair) : null;
+  if (info?.position) {
+    const p = info.position;
+    const x = Math.max(3, Math.min(97, 50 + (p.distancePct / Math.max(info.plan.bandPct, 0.1)) * 17));
+    const zoneText = ZONE_TEXT[p.zone];
+    blocks.push(
+      el("div", { class: "pair-block" }, [
+        el("div", { class: "pair-block-title" }, [svg("i-wave"), `Média de ${info.plan.period} dias ± ${String(info.plan.bandPct).replace(".", ",")}%`, el("span", { class: "right" }, formatSignedPercent(p.distancePct))]),
+        el("div", { class: "band-meter", role: "img", "aria-label": `Fechamento ${formatSignedPercent(p.distancePct)} da média` }, el("i", { style: `left:${x}%` })),
+        el("div", { class: "band-labels" }, [el("span", {}, `venda < ${formatQuotePrice(p.lower)}`), el("span", {}, `média ${formatQuotePrice(p.ma)}`), el("span", {}, `compra > ${formatQuotePrice(p.upper)}`)]),
+        el("span", { class: "faint" }, `${zoneText} (último fechamento diário).${info.plan.fromBot ? "" : " Período e banda do plano aprovado."}`),
+      ]),
+    );
+  } else if (active && info?.missing) {
+    blocks.push(el("div", { class: "pair-block" }, [el("span", { class: "waiting" }, `Velas diárias insuficientes para a média de ${info.plan.period} dias.`)]));
+  }
+
+  const t = pair.totals;
+  blocks.push(
+    el("div", { class: "pair-block" }, [
+      el("div", { class: "pair-block-title" }, [svg("i-check"), "Resultado fechado", el("span", { class: `right ${tone(t.net)}` }, t.closed ? formatMoney(t.net, q, { signed: true }) : "—")]),
+      el("span", { class: "faint" }, t.closed ? `${t.closed} trades · ${formatWinRate(t.winRate) || "—"} de acerto · melhor ${formatMoney(pair.best, q, { signed: true })}, pior ${formatMoney(pair.worst, q, { signed: true })}${pair.lastTradeAt ? ` · último ${formatAgo(pair.lastTradeAt)}` : ""}` : "Nenhum trade fechado neste par."),
     ]),
   );
-  const extra = extraLines(record);
-  if (extra.length) {
-    article.append(
-      el("details", { class: "ids" }, [
-        el("summary", {}, "Identificadores"),
-        ...extra.map((line) => el("p", {}, line)),
-      ]),
-    );
+
+  const cdi = sigs.cdi?.data;
+  blocks.push(
+    el("div", { class: "pair-block" }, [
+      el("div", { class: "pair-block-title" }, [svg("i-coins"), "CDI simulado", el("span", { class: "right gain" }, cdi?.accrued_quote != null ? formatMoney(cdi.accrued_quote, cdi.quote || q, { signed: true }) : "")]),
+      cdi
+        ? el("span", { class: "faint" }, `${cdi.idle_quote != null ? `${formatMoney(cdi.idle_quote, cdi.quote || q)} parados` : ""}${cdi.annual_rate_pct ? ` · ${String(cdi.annual_rate_pct).replace(".", ",")}% ao ano` : ""} · conta à parte, fora do resultado dos trades.`)
+        : el("span", { class: "waiting" }, "Aguardando o bot mandar o rendimento do dinheiro parado."),
+    ]),
+  );
+
+  return el("article", { class: `pair${pos?.stale ? " stale" : ""}`, "data-symbol": pair.symbol, "data-selected": String(state.selected === pair.symbol), tabindex: "0", title: "Ver no gráfico" }, [head, el("div", { class: "pair-chips" }, chips), ...blocks]);
+}
+
+function factList(facts) {
+  return el("dl", { class: "facts" }, facts.map(([k, v]) => el("div", {}, [el("dt", {}, k), el("dd", {}, v)])));
+}
+
+/* ---------- gráfico de preço ---------- */
+
+function selectPair(symbol) {
+  state.selected = symbol;
+  for (const card of els.pares.querySelectorAll("[data-symbol]")) card.dataset.selected = String(card.dataset.symbol === symbol);
+  renderChartTabs();
+  state.chartCandles = null;
+  loadChart();
+}
+
+function renderChartTabs() {
+  const pairs = pairList();
+  els.paresGrafico.replaceChildren(...pairs.map((p) => el("button", { type: "button", "data-symbol": p.symbol, "aria-pressed": String(p.symbol === state.selected) }, p.symbol)));
+}
+
+function renderIntervals() {
+  els.intervalos.replaceChildren(...INTERVALS.map((i) => el("button", { type: "button", "data-interval": i.id, "aria-pressed": String(i.id === state.interval) }, i.label)));
+}
+
+async function ensureCharts() {
+  if (charts.lib) return charts.lib;
+  charts.lib = await import("./vendor/lightweight-charts.mjs");
+  return charts.lib;
+}
+
+function baseChartOptions(LW, extra = {}) {
+  return {
+    autoSize: true,
+    layout: { background: { type: LW.ColorType.Solid, color: "transparent" }, textColor: "#c9c1b0", fontFamily: "IBM Plex Mono, monospace", fontSize: 11 },
+    grid: { vertLines: { color: "rgba(236,226,204,0.05)" }, horzLines: { color: "rgba(236,226,204,0.05)" } },
+    rightPriceScale: { borderColor: "rgba(236,226,204,0.14)" },
+    timeScale: { borderColor: "rgba(236,226,204,0.14)", timeVisible: true, secondsVisible: false },
+    localization: { locale: "pt-BR" },
+    crosshair: { mode: LW.CrosshairMode.Normal },
+    ...extra,
+  };
+}
+
+const BRT = 3 * 3600; // Brasília é UTC−3 o ano todo desde 2019.
+
+async function loadChart({ quiet = false } = {}) {
+  const pair = pairList().find((p) => p.symbol === state.selected);
+  if (!pair) return;
+  const spec = INTERVALS.find((i) => i.id === state.interval);
+  try {
+    if (state.example) {
+      state.chartCandles = sampleCandles(pair.symbol, spec.id);
+      state.chartSource = "exemplo";
+    } else {
+      const data = await fetchKlines(pair.symbol, pair.market, spec.id, { signal: state.controller?.signal });
+      state.chartCandles = data.candles;
+      state.chartSource = data.source;
+    }
+    if (spec.id === "1d") state.daily.set(`${pair.symbol}|${pair.market}`, { candles: state.chartCandles, source: state.chartSource });
+    state.chartError = "";
+  } catch (error) {
+    if (error?.name === "AbortError") return;
+    state.chartError = "Não deu para buscar as velas na Binance agora.";
+    if (!quiet) state.chartCandles = null;
   }
-  return article;
+  await drawPriceChart(pair, spec);
+  if (!quiet) renderPairs();
 }
 
-function tradeFacts(record) {
-  return [
-    fact("Mercado", formatMarket(record.market)),
-    fact("Estratégia", record.strategy || "—"),
-    fact("Lado", formatSide(record)),
-    fact("Quantidade", formatAmount(record.quantity)),
-    fact("Entrada", formatAmount(record.entryPrice)),
-    fact("Saída", formatAmount(record.exitPrice)),
-    fact("Modo", pill(formatMode(record.mode), `pill pill-${record.mode || "unknown"}`)),
-    fact("Fechamento", formatCloseReason(record.closeReason)),
-    fact("Preço de saída", formatExitSource(record.exitPriceSource)),
-  ];
+async function drawPriceChart(pair, spec) {
+  const candles = state.chartCandles;
+  if (!candles?.length) {
+    els.graficoVazio.textContent = state.chartError || "Carregando velas…";
+    els.graficoVazio.hidden = false;
+    return;
+  }
+  els.graficoVazio.hidden = true;
+  const LW = await ensureCharts();
+  if (!charts.price) {
+    const chart = LW.createChart(els.grafico, baseChartOptions(LW));
+    charts.price = {
+      chart,
+      candles: chart.addSeries(LW.CandlestickSeries, { upColor: "#7fd3a4", downColor: "#f19a88", borderVisible: false, wickUpColor: "#7fd3a4", wickDownColor: "#f19a88" }),
+      ma: chart.addSeries(LW.LineSeries, { color: "#e0b15a", lineWidth: 2, priceLineVisible: false, crosshairMarkerVisible: false, title: "média" }),
+      upper: chart.addSeries(LW.LineSeries, { color: "rgba(127,211,164,0.75)", lineWidth: 1, lineStyle: LW.LineStyle.Dashed, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }),
+      lower: chart.addSeries(LW.LineSeries, { color: "rgba(241,154,136,0.75)", lineWidth: 1, lineStyle: LW.LineStyle.Dashed, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }),
+      lines: [],
+      key: "",
+    };
+    charts.price.markers = LW.createSeriesMarkers(charts.price.candles, []);
+  }
+  const c = charts.price;
+  const shift = spec.id === "1d" ? 0 : -BRT;
+  c.candles.setData(candles.map((k) => ({ time: k.time + shift, open: k.open, high: k.high, low: k.low, close: k.close })));
+
+  const sig = signalsFor(state.overview.signals, pair.symbol).regime;
+  const plan = planFor(pair.symbol, sig);
+  const daily = spec.id === "1d" ? candles : dailyFor(pair)?.candles;
+  const ma = daily ? sma(daily, plan.period) : [];
+  const legend = [];
+  for (const line of c.lines) c.candles.removePriceLine(line);
+  c.lines = [];
+  if (spec.id === "1d" && ma.length) {
+    const b = band(ma, plan.bandPct);
+    c.ma.setData(ma);
+    c.upper.setData(b.upper);
+    c.lower.setData(b.lower);
+    legend.push(swatchItem("#e0b15a", `Média de ${plan.period} dias`), swatchItem("rgba(127,211,164,0.9)", `Compra acima de +${plan.bandPct}%`, true), swatchItem("rgba(241,154,136,0.9)", `Venda abaixo de −${plan.bandPct}%`, true));
+  } else {
+    c.ma.setData([]);
+    c.upper.setData([]);
+    c.lower.setData([]);
+    if (ma.length) {
+      const m = ma.at(-1).value;
+      c.lines.push(c.candles.createPriceLine({ price: m, color: "#e0b15a", lineWidth: 2, lineStyle: 0, title: `média ${plan.period}d` }));
+      c.lines.push(c.candles.createPriceLine({ price: m * (1 + plan.bandPct / 100), color: "rgba(127,211,164,0.8)", lineWidth: 1, lineStyle: 2, title: "compra" }));
+      c.lines.push(c.candles.createPriceLine({ price: m * (1 - plan.bandPct / 100), color: "rgba(241,154,136,0.8)", lineWidth: 1, lineStyle: 2, title: "venda" }));
+      legend.push(swatchItem("#e0b15a", `Média de ${plan.period} dias do último fechamento diário, como linha fixa`), swatchItem("rgba(127,211,164,0.9)", "Banda de compra e venda", true));
+    }
+  }
+  const pos = pair.position;
+  if (pos && !pos.stale) {
+    if (pos.entryPrice) c.lines.push(c.candles.createPriceLine({ price: pos.entryPrice, color: "#a9c4e6", lineWidth: 1, lineStyle: 1, title: "entrada" }));
+    if (pos.stopPrice) c.lines.push(c.candles.createPriceLine({ price: pos.stopPrice, color: "#f19a88", lineWidth: 1, lineStyle: 1, title: "stop" }));
+    legend.push(swatchItem("#a9c4e6", "Entrada da posição aberta", true), swatchItem("#f19a88", "Stop", true));
+  }
+  const first = candles[0].time;
+  const markers = markersFor(state.timeline, pair.symbol, spec.ms)
+    .filter((m) => m.time >= first)
+    .map((m) => ({ ...m, time: m.time + shift }));
+  c.markers.setMarkers(markers);
+  if (markers.length) legend.push(dotItem("#7fd3a4", "Entrada / saída com ganho"), dotItem("#f19a88", "Saída com perda"));
+  const source = state.chartSource === "spot" && pair.market === "futures" ? "Velas do spot, porque os futuros não responderam." : state.chartSource === "exemplo" ? "Velas de exemplo." : `Velas de ${spec.label} da Binance.`;
+  legend.push(el("li", { class: "faint" }, `${source}${spec.id === "1d" ? " Dias em UTC, como na Binance." : " Horário de Brasília."}`));
+  els.legenda.replaceChildren(...legend);
+
+  const key = `${pair.symbol}|${spec.id}`;
+  if (c.key !== key) {
+    c.key = key;
+    const visible = spec.id === "1d" ? 240 : 160;
+    const to = candles.length + 3;
+    c.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, to - visible), to });
+  }
 }
 
-function badge(label, tip) {
-  tipSeq += 1;
-  const id = `dica-${tipSeq}`;
-  return el("div", { class: "badge-wrap" }, [
-    el("button", { type: "button", class: "badge", "aria-expanded": "false", "aria-controls": id }, label),
-    el("p", { id, class: "badge-tip", hidden: true }, tip),
+function swatchItem(color, label, dashed = false) {
+  return el("li", {}, [el("span", { class: `swatch${dashed ? " dashed" : ""}`, style: `border-color:${color}` }), label]);
+}
+
+function dotItem(color, label) {
+  return el("li", {}, [el("span", { class: "swatch dot", style: `background:${color}` }), label]);
+}
+
+/* ---------- desempenho ---------- */
+
+async function renderPerformance() {
+  const ov = state.overview;
+  const q = mainQuote();
+  renderBars(els.motivos, ov.reasons.map((r) => ({ label: formatCloseReason(r.reason) === "—" ? "Sem motivo" : formatCloseReason(r.reason), icon: reasonIcon(r.reason), totals: r.totals })), q);
+  renderBars(els.porPar, ov.pairs.filter((p) => p.totals.closed).map((p) => ({ label: `${p.symbol}${p.market ? ` · ${formatMarket(p.market)}` : ""}`, icon: "i-coins", totals: p.totals })), q);
+
+  const LW = await ensureCharts();
+  if (!charts.equity) {
+    const chart = LW.createChart(els.curva, baseChartOptions(LW, { handleScroll: false, handleScale: false }));
+    charts.equity = { chart, series: chart.addSeries(LW.BaselineSeries, { baseValue: { type: "price", price: 0 }, topLineColor: "#7fd3a4", topFillColor1: "rgba(127,211,164,0.28)", topFillColor2: "rgba(127,211,164,0.02)", bottomLineColor: "#f19a88", bottomFillColor1: "rgba(241,154,136,0.02)", bottomFillColor2: "rgba(241,154,136,0.28)", lineWidth: 2, priceLineVisible: false }) };
+  }
+  if (!charts.days) {
+    const chart = LW.createChart(els.dias, baseChartOptions(LW, { handleScroll: false, handleScale: false, timeScale: { borderColor: "rgba(236,226,204,0.14)", timeVisible: false } }));
+    charts.days = { chart, series: chart.addSeries(LW.HistogramSeries, { priceLineVisible: false, lastValueVisible: false }) };
+  }
+  let last = -Infinity;
+  const points = [];
+  for (const e of ov.equity) {
+    let t = Math.floor(e.t.getTime() / 1000) - BRT;
+    if (t <= last) t = last + 1;
+    last = t;
+    points.push({ time: t, value: e.cum });
+  }
+  charts.equity.series.setData(points);
+  charts.equity.chart.timeScale().fitContent();
+  charts.days.series.setData(ov.daily.map((d) => ({ time: d.day, value: d.totals.net, color: d.totals.net >= 0 ? "rgba(127,211,164,0.85)" : "rgba(241,154,136,0.85)" })));
+  charts.days.chart.timeScale().fitContent();
+}
+
+function reasonIcon(reason) {
+  return { stop: "i-shield", take_profit: "i-flag", signal: "i-wave", flatten: "i-x", exchange: "i-alert" }[reason] || "i-info";
+}
+
+function renderBars(container, rows, q) {
+  if (!rows.length) {
+    container.replaceChildren(el("p", { class: "waiting" }, "Nenhum trade fechado ainda."));
+    return;
+  }
+  const max = Math.max(...rows.map((r) => Math.abs(r.totals.net)), 1e-9);
+  container.replaceChildren(
+    ...rows.map((r) => {
+      const w = (Math.abs(r.totals.net) / max) * 50;
+      const positive = r.totals.net >= 0;
+      return el("div", { class: "bar-row" }, [
+        el("span", { class: "label" }, [svg(r.icon), el("span", {}, [r.label, el("small", {}, `${r.totals.closed} trades · ${formatWinRate(r.totals.winRate) || "—"} acerto`)])]),
+        el("span", { class: "bar-track", "aria-hidden": "true" }, [el("span", { class: "axis" }), el("span", { style: `${positive ? "left:50%" : `left:${50 - w}%`};width:${w}%;background:${positive ? "var(--gain)" : "var(--loss)"}` })]),
+        el("span", { class: `value ${tone(r.totals.net)}` }, formatMoney(r.totals.net, q, { signed: true })),
+      ]);
+    }),
+  );
+}
+
+/* ---------- linha do tempo ---------- */
+
+function renderTimeline() {
+  const items = state.timeline.filter((i) => {
+    if (!state.tlFilter) return true;
+    if (state.tlFilter === "signal") return Boolean(i.signal);
+    return i.kind === state.tlFilter;
+  });
+  const shown = items.slice(0, 300);
+  const out = [];
+  let day = "";
+  for (const item of shown) {
+    const key = brasiliaDayKey(item.occurredAt);
+    if (key !== day) {
+      day = key;
+      out.push(el("li", { class: "tl-day" }, dayLabel(item.occurredAt)));
+    }
+    out.push(timelineRow(item));
+  }
+  if (!out.length) out.push(el("li", { class: "tl-empty" }, "Nada por aqui ainda."));
+  els.linha.replaceChildren(...out);
+  els.maisLinha.hidden = state.cursor.done || state.example || state.legacy;
+}
+
+function timelineRow(item) {
+  const d = describeItem(item);
+  return el("li", { class: `tl${state.freshIds.has(item.id) ? " fresh" : ""}` }, [
+    el("span", { class: `tl-icon ${d.tone}` }, svg(d.icon)),
+    el("div", { class: "tl-body" }, [el("div", { class: "tl-title" }, d.title), d.text ? el("div", { class: "tl-text" }, d.text) : null]),
+    el("time", { class: "tl-time", datetime: item.occurredAt.toISOString() }, clock(item.occurredAt)),
   ]);
 }
 
-function onBadgeClick(event) {
-  const button = event.target.closest("button.badge");
-  if (!button || !els.conteudo.contains(button)) return;
-  const tip = document.getElementById(button.getAttribute("aria-controls"));
-  if (!tip) return;
-  const willOpen = button.getAttribute("aria-expanded") !== "true";
-  button.setAttribute("aria-expanded", willOpen ? "true" : "false");
-  tip.hidden = !willOpen;
+/** Frase de cada item da linha do tempo. */
+function describeItem(item) {
+  const q = quoteOf(item.symbol);
+  if (item.signal) {
+    const d = item.signal.data;
+    const where = item.symbol || "todos os pares";
+    if (item.kind === "regime") {
+      const r = REGIME_TEXT[d.state] || { label: d.state, tone: "flat" };
+      const parts = [d.price && `preço ${formatQuotePrice(d.price)}`, d.ma_long && `média ${d.ma_long_period || 200}d ${formatQuotePrice(d.ma_long)}`, d.ma_slope_pct != null && `inclinação ${formatSignedPercent(d.ma_slope_pct)}`, d.adx && `ADX ${String(d.adx).replace(".", ",")}`].filter(Boolean);
+      return { icon: "i-wave", tone: r.tone === "up" ? "up" : r.tone === "down" ? "down" : "info", title: `Mercado em ${r.label.toLowerCase()} · ${where}`, text: parts.join(" · ") };
+    }
+    if (item.kind === "news_brake") {
+      const action = { alert: "Alerta de notícia", block: d.enforced ? "Freio bloqueou compras novas" : "Freio bloquearia compras novas (só registro)", release: "Freio liberado" }[d.action] || "Freio de notícias";
+      const text = [d.headline, d.source && `fonte: ${d.source}`, d.target && `alvo: ${d.target}`, d.value_usd && `US$ ${Number(d.value_usd).toLocaleString("pt-BR")}`, d.reason].filter(Boolean).join(" · ");
+      return { icon: "i-brake", tone: d.action === "release" ? "up" : d.enforced && d.action === "block" ? "down" : "warn", title: `${action} · ${where}`, text };
+    }
+    const cq = d.quote || q;
+    return { icon: "i-coins", tone: "gold", title: `CDI simulado · ${where}`, text: [d.idle_quote != null && `${formatMoney(d.idle_quote, cq)} parados`, d.yield_quote != null && `renderam ${formatMoney(d.yield_quote, cq)}`, d.accrued_quote != null && `acumulado ${formatMoney(d.accrued_quote, cq)}`, d.annual_rate_pct && `${String(d.annual_rate_pct).replace(".", ",")}% ao ano`].filter(Boolean).join(" · ") };
+  }
+  const r = item.record;
+  if (item.kind === "trade") {
+    const pnl = r.pnlQuote ?? 0;
+    return {
+      icon: pnl >= 0 ? "i-check" : "i-x",
+      tone: pnl >= 0 ? "up" : "down",
+      title: `Trade fechado · ${r.symbol} ${formatMoney(pnl, q, { signed: true })}`,
+      text: [`${r.positionSide === "short" ? "Vendido" : "Comprado"} a ${formatQuotePrice(r.entryPrice)}, saiu a ${formatQuotePrice(r.exitPrice)}${r.pnlPercent != null ? ` (${formatSignedPercent(r.pnlPercent)})` : ""}`, formatCloseReason(r.closeReason), r.strategy].filter((x) => x && x !== "—").join(" · "),
+    };
+  }
+  const dead = /reject|cancel|expired/i.test(r.status);
+  const role = String(r.role || "").toLowerCase();
+  const sim = r.simulated || r.mode === "dry_run" ? " simulada" : "";
+  let title = `${formatRole(role)} · ${r.symbol}`;
+  let icon = "i-info";
+  let t = "info";
+  let text = [];
+  if (role === "entry") {
+    const short = r.positionSide === "short";
+    title = `${short ? "Venda" : "Compra"}${sim} · ${r.symbol}`;
+    icon = short ? "i-exit" : "i-entry";
+    t = "up";
+    text.push(`${r.quantity != null ? `${String(+r.quantity.toFixed(8)).replace(".", ",")} a ` : ""}${formatQuotePrice(r.price)}`);
+  } else if (role === "stop") {
+    title = `Stop colocado · ${r.symbol}`;
+    icon = "i-shield";
+    t = "warn";
+    text.push(`em ${formatQuotePrice(r.stopPrice ?? r.price)}`);
+  } else if (role === "take_profit") {
+    title = `Alvo colocado · ${r.symbol}`;
+    icon = "i-flag";
+    t = "gold";
+    text.push(`em ${formatQuotePrice(r.price ?? r.stopPrice)}`);
+  } else if (role === "exit" || role === "flatten") {
+    title = `${role === "flatten" ? "Zeragem" : "Saída"}${sim} · ${r.symbol}`;
+    icon = "i-exit";
+    t = "info";
+    if (r.price) text.push(`a ${formatQuotePrice(r.price)}`);
+  }
+  if (dead) {
+    t = "down";
+    text.unshift(formatStatus(r.status));
+  }
+  if (r.strategy) text.push(r.strategy);
+  if (r.market) text.push(formatMarket(r.market));
+  return { icon, tone: t, title, text: text.join(" · ") };
 }
+
+/* ---------- tabela de trades ---------- */
+
+function renderTable() {
+  const orders = new Map();
+  for (const item of state.timeline) {
+    if (item.kind === "order" && item.record?.clientOrderId) orders.set(item.record.clientOrderId, item.record);
+  }
+  const all = state.timeline.filter((i) => i.kind === "trade").map((i) => {
+    const r = i.record;
+    const entry = r.entryClientOrderId ? orders.get(r.entryClientOrderId) : null;
+    return { ...r, duration: entry?.occurredAt ? r.occurredAt - entry.occurredAt : null };
+  });
+  const symbols = [...new Set(all.map((r) => r.symbol))].sort();
+  const current = els.filtroParTabela.value;
+  els.filtroParTabela.replaceChildren(el("option", { value: "" }, "Todos"), ...symbols.map((s) => el("option", { value: s }, s)));
+  els.filtroParTabela.value = symbols.includes(current) ? current : "";
+  state.tableSymbol = els.filtroParTabela.value;
+
+  const rows = all.filter((r) => !state.tableSymbol || r.symbol === state.tableSymbol);
+  const { key, dir } = state.tableSort;
+  const val = (r) => ({ time: r.occurredAt?.getTime() ?? 0, symbol: r.symbol, pnl: r.pnlQuote ?? 0, pct: r.pnlPercent ?? 0, duration: r.duration ?? -1 })[key];
+  rows.sort((a, b) => {
+    const x = val(a);
+    const y = val(b);
+    const c = typeof x === "string" ? x.localeCompare(y) : x - y;
+    return dir === "asc" ? c : -c;
+  });
+  for (const b of els.tabela.querySelectorAll("th button")) b.dataset.dir = b.dataset.sort === key ? dir : "";
+
+  const body = rows.slice(0, 500).map((r) => {
+    const q = quoteOf(r.symbol);
+    return el("tr", {}, [
+      el("td", { class: "mono" }, formatWhen(r.occurredAt)),
+      el("td", {}, r.symbol),
+      el("td", {}, r.positionSide === "short" ? "Vendido" : "Comprado"),
+      el("td", { class: "num" }, formatQuotePrice(r.entryPrice)),
+      el("td", { class: "num" }, formatQuotePrice(r.exitPrice)),
+      el("td", { class: `num ${tone(r.pnlQuote)}` }, formatMoney(r.pnlQuote, q, { signed: true })),
+      el("td", { class: `num ${tone(r.pnlPercent)}` }, formatSignedPercent(r.pnlPercent)),
+      el("td", {}, formatCloseReason(r.closeReason)),
+      el("td", { class: "num" }, r.duration != null ? formatDuration(r.duration) || "—" : "—"),
+    ]);
+  });
+  if (!body.length) body.push(el("tr", {}, el("td", { colspan: "9", class: "faint" }, "Nenhum trade fechado.")));
+  els.tabela.querySelector("tbody").replaceChildren(...body);
+  const more = state.cursor.done ? "" : " Há trades mais antigos: use Carregar mais antigos na linha do tempo.";
+  els.notaTabela.textContent = `${rows.length} trades${rows.length > 500 ? ", mostrando os 500 primeiros da ordem escolhida" : ""}. Resultado com a estimativa de taxa quando o bot a inclui.${more}`;
+}
+
+/* ---------- glossário e utilidades ---------- */
 
 function renderGlossary() {
-  els.glossario.replaceChildren(
-    el("details", { class: "panel glossary" }, [
-      el("summary", {}, "O que significa?"),
-      el("p", { class: "hint" }, "Palavras que aparecem nos cards, em linguagem comum."),
-      el(
-        "dl",
-        { class: "glossary-list" },
-        GLOSSARY.flatMap((item) => [el("dt", {}, item.term), el("dd", {}, item.text)]),
-      ),
-    ]),
-  );
+  els.glossario.replaceChildren(...GLOSSARY.map((g) => el("div", {}, [el("dt", {}, g.term), el("dd", {}, g.text)])));
 }
 
-function showUrlError(message) {
-  els.erroUrl.hidden = false;
-  els.erroUrl.textContent = message;
+const clockFormat = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" });
+const whenFormat = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+const dayFormat = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", weekday: "long", day: "2-digit", month: "long" });
+
+function clock(date) {
+  return clockFormat.format(date);
 }
 
-function clearUrlError() {
-  els.erroUrl.hidden = true;
-  els.erroUrl.textContent = "";
+function formatWhen(date) {
+  return date instanceof Date && !Number.isNaN(date.getTime()) ? whenFormat.format(date) : "—";
+}
+
+function dayLabel(date) {
+  const key = brasiliaDayKey(date);
+  const today = brasiliaDayKey(new Date());
+  const yesterday = brasiliaDayKey(new Date(Date.now() - 86_400_000));
+  if (key === today) return "Hoje";
+  if (key === yesterday) return "Ontem";
+  return dayFormat.format(date);
+}
+
+function tone(value) {
+  if (value == null || !Number.isFinite(Number(value)) || Number(value) === 0) return "";
+  return Number(value) > 0 ? "gain" : "loss";
+}
+
+function chip(text, cls = "", icon = "", title = "") {
+  return el("span", { class: `chip ${cls}`, title: title || null }, [icon ? svg(icon) : null, text]);
+}
+
+function svg(id) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  node.setAttribute("class", "icon");
+  node.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", `#${id}`);
+  node.append(use);
+  return node;
 }
 
 function el(tag, attrs = {}, children = []) {
@@ -1204,13 +1059,15 @@ function el(tag, attrs = {}, children = []) {
   for (const [key, value] of Object.entries(attrs)) {
     if (value == null || value === false) continue;
     if (key === "class") node.className = value;
-    else if (key === "hidden") node.hidden = true;
     else node.setAttribute(key, String(value));
   }
   const list = Array.isArray(children) ? children : [children];
   for (const child of list) {
-    if (child == null || child === false) continue;
+    if (child == null || child === false || child === "") continue;
     node.append(child instanceof Node ? child : document.createTextNode(String(child)));
   }
   return node;
 }
+
+// Por último, depois de todas as constantes do módulo existirem.
+boot();

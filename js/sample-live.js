@@ -1,0 +1,363 @@
+/**
+ * Exemplo para o botão "Ver dados de exemplo" do painel em tempo real.
+ * Tudo aqui é inventado: velas geradas com sorteio fixo e trades feitos
+ * aplicando o plano (média longa diária, banda de 2%, R$ 3.000 por par) a
+ * essas velas. Mostra também os sinais que o bot ainda não manda (estado do
+ * mercado, freio de notícias e CDI), para a tela já ter onde mostrá-los.
+ */
+import { band, sma, PLAN_DEFAULTS } from "./chart-math.js";
+import { brasiliaDayKey } from "./explain.js";
+
+const DAY = 24 * 60 * 60 * 1000;
+const PAIRS = [
+  { symbol: "BTCBRL", start: 380000, vol: 0.026, drift: 0.0012, seed: 83 },
+  { symbol: "ETHBRL", start: 14500, vol: 0.034, drift: 0.0004, seed: 89 },
+  { symbol: "SOLBRL", start: 620, vol: 0.045, drift: -0.0006, seed: 97 },
+];
+const PER_PAIR = 3000;
+const STOP = 0.25;
+const FEE = 0.001;
+
+function rng(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 2 ** 32;
+  };
+}
+
+function gauss(rand) {
+  const u = Math.max(rand(), 1e-9);
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * rand());
+}
+
+function dayStart(now) {
+  const d = new Date(now);
+  d.setUTCHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+export function sampleCandles(symbol, intervalId = "1d", now = new Date()) {
+  const pair = PAIRS.find((p) => p.symbol === symbol) || PAIRS[0];
+  const days = 420;
+  const rand = rng(pair.seed);
+  const today = dayStart(now);
+  const daily = [];
+  let price = pair.start;
+  for (let i = days - 1; i >= 0; i--) {
+    const regime = Math.sin((days - i) / 55) * 0.004;
+    const change = pair.drift + regime + pair.vol * gauss(rand);
+    const open = price;
+    const close = Math.max(open * (1 + change), 0.01);
+    const high = Math.max(open, close) * (1 + Math.abs(gauss(rand)) * pair.vol * 0.35);
+    const low = Math.min(open, close) * (1 - Math.abs(gauss(rand)) * pair.vol * 0.35);
+    const time = (today - i * DAY) / 1000;
+    daily.push({ time, open, high, low, close, volume: 100 + rand() * 50, closed: i > 0 });
+    price = close;
+  }
+  if (intervalId === "1d") return daily;
+  const spec = { "5m": 5 * 60, "1h": 3600, "4h": 4 * 3600 }[intervalId] || 3600;
+  const count = { "5m": 288, "1h": 336, "4h": 360 }[intervalId] || 336;
+  const intraRand = rng(pair.seed * 7 + spec);
+  const end = Math.floor(now.getTime() / 1000 / spec) * spec;
+  const out = [];
+  let p = daily.at(-1).close / (1 + pair.vol * 0.4);
+  const step = (pair.vol / Math.sqrt((24 * 3600) / spec)) * 0.9;
+  for (let i = count - 1; i >= 0; i--) {
+    const open = p;
+    const close = open * (1 + step * gauss(intraRand) + 0.00005);
+    out.push({
+      time: end - i * spec,
+      open,
+      high: Math.max(open, close) * (1 + Math.abs(gauss(intraRand)) * step * 0.4),
+      low: Math.min(open, close) * (1 - Math.abs(gauss(intraRand)) * step * 0.4),
+      close,
+      volume: 10,
+      closed: i > 0,
+    });
+    p = close;
+  }
+  // A última vela termina no preço do dia, para os dois gráficos baterem.
+  const last = out.at(-1);
+  last.close = daily.at(-1).close;
+  last.high = Math.max(last.high, last.close);
+  last.low = Math.min(last.low, last.close);
+  return out;
+}
+
+function iso(seconds) {
+  return new Date(seconds * 1000).toISOString();
+}
+
+/** Aplica o plano às velas de exemplo e devolve ordens e trades no contrato do bot. */
+function simulate(symbol, now) {
+  const asset = symbol.replace(/BRL$/, "");
+  const plan = PLAN_DEFAULTS[asset];
+  const candles = sampleCandles(symbol, "1d", now);
+  const ma = sma(candles, plan.period);
+  const { upper, lower } = band(ma, plan.bandPct);
+  const events = [];
+  let position = null;
+  let n = 0;
+  for (let i = 0; i < ma.length; i++) {
+    const c = candles.find((x) => x.time === ma[i].time);
+    if (!c || !c.closed) continue;
+    const at = c.time + 24 * 3600 + 60;
+    if (at * 1000 > now.getTime()) continue;
+    const id = `${asset.toLowerCase()}-${++n}`;
+    if (!position && c.close > upper[i].value) {
+      const qty = PER_PAIR / c.close;
+      position = { qty, price: c.close, at, client: `exemplo-${id}-e`, stop: c.close * (1 - STOP) };
+      events.push(order(`exemplo-ordem-${id}`, symbol, "entry", "BUY", at, qty, c.close, position.client));
+      events.push(order(`exemplo-stop-${id}`, symbol, "stop", "SELL", at, qty, position.stop, `exemplo-${id}-s`, true));
+    } else if (position && (c.close < lower[i].value || c.low <= position.stop)) {
+      const hitStop = c.low <= position.stop;
+      const exit = hitStop ? position.stop : c.close;
+      const pnl = (exit - position.price) * position.qty - (exit + position.price) * position.qty * FEE;
+      events.push(order(`exemplo-saida-${id}`, symbol, "exit", "SELL", at, position.qty, exit, `exemplo-${id}-x`));
+      events.push(trade(`exemplo-trade-${id}`, symbol, at, position, exit, pnl, hitStop ? "stop" : "signal"));
+      position = null;
+    }
+  }
+  return { events, position, candles, ma, plan };
+}
+
+function order(id, symbol, role, side, at, qty, price, client, isStop = false) {
+  return {
+    event_id: id,
+    schema_version: 1,
+    type: "order",
+    occurred_at: iso(at),
+    mode: "dry_run",
+    market: "spot",
+    symbol,
+    strategy: "media-longa-diaria",
+    role,
+    side,
+    position_side: "long",
+    order_type: isStop ? "STOP_LOSS" : "MARKET",
+    status: "SIMULATED",
+    quantity: qty.toFixed(8),
+    price: isStop ? null : price.toFixed(2),
+    stop_price: isStop ? price.toFixed(2) : null,
+    client_order_id: client,
+    simulated: true,
+  };
+}
+
+function trade(id, symbol, at, position, exit, pnl, reason) {
+  return {
+    event_id: id,
+    schema_version: 1,
+    type: "trade",
+    occurred_at: iso(at),
+    mode: "dry_run",
+    market: "spot",
+    symbol,
+    strategy: "media-longa-diaria",
+    position_side: "long",
+    quantity: position.qty.toFixed(8),
+    entry_price: position.price.toFixed(2),
+    exit_price: exit.toFixed(2),
+    pnl_quote: pnl.toFixed(2),
+    fees_included: true,
+    approximate: true,
+    close_reason: reason,
+    exit_price_source: "candle",
+    entry_client_order_id: position.client,
+  };
+}
+
+function totalsOf(pnls) {
+  let gains = 0;
+  let losses = 0;
+  let win = 0;
+  let lose = 0;
+  for (const p of pnls) {
+    if (p > 0) {
+      gains += p;
+      win++;
+    } else if (p < 0) {
+      losses -= p;
+      lose++;
+    }
+  }
+  return {
+    gains_quote: gains.toFixed(2),
+    losses_quote: losses.toFixed(2),
+    net_quote: (gains - losses).toFixed(2),
+    closed_trades: pnls.length,
+    winning_trades: win,
+    losing_trades: lose,
+    win_rate: pnls.length ? win / pnls.length : 0,
+  };
+}
+
+function regimeFor(sim, symbol) {
+  const closed = sim.candles.filter((c) => c.closed);
+  const last = closed.at(-1);
+  const ma200 = sma(sim.candles, 200);
+  const m = ma200.at(-1)?.value;
+  const before = ma200.at(-21)?.value;
+  const slope = m && before ? ((m - before) / before) * 100 : 0;
+  const strat = sim.ma.at(-1).value;
+  let state = "lateral";
+  if (last.close > m && slope > 1) state = "alta";
+  else if (last.close < m && slope < -1) state = "queda";
+  return {
+    id: `exemplo-regime-${symbol}`,
+    kind: "regime",
+    occurred_at: iso(last.time + 24 * 3600 + 120),
+    symbol,
+    data: {
+      state,
+      price: last.close.toFixed(2),
+      ma_long: m.toFixed(2),
+      ma_long_period: 200,
+      ma_slope_pct: slope.toFixed(2),
+      adx: (14 + Math.abs(slope) * 3).toFixed(1),
+      strategy_ma: strat.toFixed(2),
+      strategy_ma_period: sim.plan.period,
+      band_pct: sim.plan.bandPct,
+      timeframe: "1d",
+    },
+  };
+}
+
+/** Visão geral e linha do tempo de exemplo, no formato das rotas novas. */
+export function sampleLive(now = new Date()) {
+  const sims = PAIRS.map((p) => ({ symbol: p.symbol, ...simulate(p.symbol, now) }));
+  const all = sims.flatMap((s) => s.events).sort((a, b) => a.occurred_at.localeCompare(b.occurred_at));
+  const trades = all.filter((e) => e.type === "trade");
+  const today = brasiliaDayKey(now);
+  const started = new Date(now.getTime() - 26 * 60 * 60 * 1000);
+  const seen = new Date(now.getTime() - 35 * 1000);
+
+  let cum = 0;
+  const equity = trades.map((t) => {
+    cum += Number(t.pnl_quote);
+    return { t: t.occurred_at, symbol: t.symbol, pnl_quote: t.pnl_quote, cum_quote: cum.toFixed(2) };
+  });
+  const daysMap = new Map();
+  const reasonsMap = new Map();
+  for (const t of trades) {
+    const day = brasiliaDayKey(new Date(t.occurred_at));
+    if (!daysMap.has(day)) daysMap.set(day, []);
+    daysMap.get(day).push(Number(t.pnl_quote));
+    if (!reasonsMap.has(t.close_reason)) reasonsMap.set(t.close_reason, []);
+    reasonsMap.get(t.close_reason).push(Number(t.pnl_quote));
+  }
+
+  const positions = [];
+  const pairs = sims.map((s) => {
+    const pnls = s.events.filter((e) => e.type === "trade").map((e) => Number(e.pnl_quote));
+    const lastTrade = s.events.filter((e) => e.type === "trade").at(-1);
+    if (s.position) {
+      positions.push({
+        symbol: s.symbol,
+        market: "spot",
+        strategy: "media-longa-diaria",
+        position_side: "long",
+        status: "SIMULATED",
+        quantity: s.position.qty.toFixed(8),
+        entry_price: s.position.price.toFixed(2),
+        stop_price: s.position.stop.toFixed(2),
+        opened_at: iso(s.position.at),
+        entry_event_id: `exemplo-ordem-${s.position.client}`,
+        stale: false,
+      });
+    }
+    return {
+      symbol: s.symbol,
+      market: "spot",
+      strategy: "media-longa-diaria",
+      totals: totalsOf(pnls),
+      best_quote: pnls.length ? Math.max(...pnls).toFixed(2) : undefined,
+      worst_quote: pnls.length ? Math.min(...pnls).toFixed(2) : undefined,
+      last_trade_at: lastTrade?.occurred_at,
+      last_pnl_quote: lastTrade?.pnl_quote,
+      open: Boolean(s.position),
+    };
+  });
+
+  const signals = sims.map((s) => regimeFor(s, s.symbol));
+  const brakeAt = new Date(now.getTime() - 5 * 60 * 60 * 1000);
+  signals.push({
+    id: "exemplo-freio-1",
+    kind: "news_brake",
+    occurred_at: brakeAt.toISOString(),
+    symbol: "SOLBRL",
+    data: {
+      action: "block",
+      enforced: false,
+      target: "rede",
+      headline: "Exemplo: rede da Solana fica parada por algumas horas",
+      source: "Exemplo",
+      until: new Date(brakeAt.getTime() + 3 * DAY).toISOString(),
+      reason: "Notícia de rede conta sempre, sem valor mínimo.",
+    },
+  });
+  for (const s of sims) {
+    const idle = s.position ? 0 : PER_PAIR;
+    signals.push({
+      id: `exemplo-cdi-${s.symbol}`,
+      kind: "cdi",
+      occurred_at: new Date(now.getTime() - 3 * 60 * 60 * 1000).toISOString(),
+      symbol: s.symbol,
+      data: {
+        quote: "BRL",
+        idle_quote: idle.toFixed(2),
+        yield_quote: (idle * 0.0004).toFixed(2),
+        accrued_quote: (s.symbol === "SOLBRL" ? 61.4 : s.symbol === "ETHBRL" ? 38.2 : 22.7).toFixed(2),
+        annual_rate_pct: "14.9",
+        days: 1,
+      },
+    });
+  }
+
+  const overview = {
+    example: true,
+    server_time: now.toISOString(),
+    mode: "dry_run",
+    online: true,
+    instance: {
+      instance: "mac-mini",
+      version: "exemplo-1.0.0",
+      commit: "a1b2c3d4e5f67890",
+      started_at: started.toISOString(),
+      mode: "dry_run",
+      config_source: "arquivo",
+      config_name: "plano-media-longa.yaml",
+      symbols: PAIRS.map((p) => p.symbol),
+      sent_at: seen.toISOString(),
+      last_seen: seen.toISOString(),
+      online: true,
+      uptime_seconds: 26 * 3600,
+    },
+    instances: [],
+    last_event_at: all.at(-1)?.occurred_at,
+    totals: totalsOf(trades.map((t) => Number(t.pnl_quote))),
+    today: totalsOf(trades.filter((t) => brasiliaDayKey(new Date(t.occurred_at)) === today).map((t) => Number(t.pnl_quote))),
+    positions,
+    pairs,
+    reasons: [...reasonsMap.entries()].map(([reason, pnls]) => ({ reason, totals: totalsOf(pnls) })),
+    daily: [...daysMap.entries()].map(([day, pnls]) => ({ day, totals: totalsOf(pnls) })),
+    equity,
+    signals,
+  };
+
+  const timeline = [
+    ...all.map((e) => ({
+      kind: e.type,
+      id: e.event_id,
+      occurred_at: e.occurred_at,
+      mode: e.mode,
+      symbol: e.symbol,
+      market: e.market,
+      [e.type]: e,
+    })),
+    ...signals.map((s) => ({ ...s, mode: "dry_run" })),
+  ].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at) || (a.id < b.id ? 1 : -1));
+
+  return { overview, timeline: { items: timeline, server_time: now.toISOString() } };
+}

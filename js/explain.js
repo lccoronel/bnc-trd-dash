@@ -118,6 +118,34 @@ export const GLOSSARY = [
     term: "Taxa",
     text: "A corretora cobra para executar a ordem. O painel é aproximado. No simulado a estimativa de taxa já pode estar descontada do resultado. Em testnet e ao vivo o número não inclui a taxa, nem o funding.",
   },
+  {
+    term: "Média longa diária",
+    text: "Média do preço de fechamento dos últimos dias (100 para BTC e ETH, 200 para SOL no plano). O plano fica comprado quando o preço fecha acima dela e fica de fora quando fecha abaixo.",
+  },
+  {
+    term: "Banda",
+    text: "Margem de 2% em volta da média longa. O plano só compra quando o preço fecha acima da média mais 2% e só vende quando fecha abaixo da média menos 2%. Dentro da banda nada muda, para não comprar e vender toda hora em mercado de lado.",
+  },
+  {
+    term: "Estado do mercado",
+    text: "Alta, lateral ou queda, calculado uma vez por dia com o preço contra a média de 200 dias, a inclinação dessa média e o ADX. Serve para comparar o resultado em cada fase. Aparece quando o bot começar a mandar.",
+  },
+  {
+    term: "ADX",
+    text: "Mede a força da tendência, não a direção. Abaixo de uns 20, o mercado está sem rumo (lateral).",
+  },
+  {
+    term: "Freio de notícias",
+    text: "A IA local lê notícias e marca as graves (rede ou governo sempre; corretora, stablecoin ou app só a partir de 100 milhões de dólares). O freio só impede compras novas e solta depois de 3 dias sem notícia grave. No começo ele só registra, sem bloquear.",
+  },
+  {
+    term: "CDI simulado",
+    text: "Quanto o dinheiro parado de cada par renderia no CDI enquanto o bot está fora do mercado. É uma conta à parte, não entra no resultado dos trades.",
+  },
+  {
+    term: "Posição possivelmente antiga",
+    text: "Entrada sem saída registrada de antes do último início do bot, ou de um par que o bot não negocia mais. No simulado a posição fica só na memória do bot, então um reinício a apaga sem gravar trade.",
+  },
 ];
 
 export function assetFromSymbol(symbol) {
