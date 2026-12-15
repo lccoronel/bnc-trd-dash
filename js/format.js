@@ -266,3 +266,30 @@ export function toneForNumber(value) {
   if (value == null || Number(value) === 0) return "flat";
   return Number(value) > 0 ? "positive" : "negative";
 }
+
+const moneyFormat = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** Valor com a moeda do par: "R$ 1.234,56" para BRL, "12,30 USDT" para as outras. Sinal opcional. */
+export function formatMoney(value, quote = "USDT", { signed = false } = {}) {
+  if (value == null || !Number.isFinite(Number(value))) return "—";
+  const number = Number(value);
+  const digits = moneyFormat.format(Math.abs(number));
+  const sign = number < 0 ? "−" : signed && number > 0 ? "+" : "";
+  if (quote === "BRL") return `${sign}R$ ${digits}`;
+  return `${sign}${digits} ${quote || "USDT"}`;
+}
+
+/** Preço com casas que fazem sentido para o tamanho do número. */
+export function formatQuotePrice(value) {
+  if (value == null || !Number.isFinite(Number(value))) return "—";
+  const n = Math.abs(Number(value));
+  const digits = n >= 1000 ? 2 : n >= 1 ? 3 : 6;
+  return new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: digits }).format(Number(value));
+}
+
+export function formatSignedPercent(value) {
+  if (value == null || !Number.isFinite(Number(value))) return "—";
+  const n = Number(value);
+  const text = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 2 }).format(Math.abs(n));
+  return `${n < 0 ? "−" : n > 0 ? "+" : ""}${text}%`;
+}
