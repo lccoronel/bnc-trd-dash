@@ -41,7 +41,8 @@ Tudo se atualiza sozinho a cada 15 segundos (o contador fica no topo; a busca pa
 - **Topo:** se o bot está no ar (heartbeat nos últimos 3 minutos), o modo, a versão com link para o commit, há quanto tempo roda, o último sinal de vida e a última ordem ou trade.
 - **Avisos:** bot parado, posição que talvez não exista mais (o bot reiniciou depois da entrada ou não negocia mais o par), freio de notícias bloqueando ou só registrando, erro de rede e modo compatível.
 - **Números do topo:** resultado fechado, resultado de hoje (Brasília), trades com a taxa de acerto, posições abertas com o resultado aberto e a última ordem ou trade.
-- **Um cartão por par:** preço e variação do dia, estado do mercado (alta, lateral, queda), freio de notícias, posição aberta com entrada, stop, quantidade e resultado aberto, onde o último fechamento diário está em relação à média longa e à banda de 2%, resultado fechado do par e CDI simulado do dinheiro parado. Onde o bot ainda não manda o dado, o cartão diz "aguardando o bot".
+- **Pares (Maré):** um cartão por par: preço e variação do dia, estado do mercado (alta, lateral, queda), freio de notícias, posição aberta com entrada, stop, quantidade e resultado aberto, onde o último fechamento diário está em relação à média longa e à banda de 2%, resultado fechado do par e CDI simulado do dinheiro parado. Onde o bot ainda não manda o dado, o cartão diz "aguardando o bot".
+- **Garimpo:** o módulo de quedas, separado da Maré, com dinheiro e posições próprios. Mostra o total dos bolsos, o resultado com as fatias a preço de hoje, o lucro já vendido e o CDI do caixa; um cartão por moeda com cada fatia aberta (preço de compra, alvo de +100%, valor de hoje, dias aberta e quanto falta para o alvo) e o preço abaixo do qual entra a próxima compra; e a lista de compras e vendas. Enquanto o bot não mandar o Garimpo, a seção diz que está aguardando.
 - **Gráfico de preço** (5 min, 1 h, 4 h e 1 dia) com a média longa do plano (BTC e ETH 100 dias, SOL 200 dias), a banda de compra e venda, entradas e saídas marcadas, e linhas de entrada e stop da posição aberta. No diário a média e a banda são linhas; nos intervalos menores aparecem como linhas fixas do último fechamento diário. Um sinal `regime` com `strategy_ma_period` ou `band_pct` troca o período e a banda.
 - **Resultado acumulado** e **resultado por dia**, **por motivo de saída** e **por par**.
 - **Linha do tempo** com ordens, trades e sinais, agrupada por dia, com filtro e "Carregar mais antigos".
@@ -64,6 +65,10 @@ Estado do mercado, freio de notícias e CDI simulado chegam pela API como sinais
 - `regime`: `state` (`alta`, `lateral`, `queda`), `price`, `ma_long`, `ma_long_period`, `ma_slope_pct`, `adx` e, se quiser, `strategy_ma_period` e `band_pct`.
 - `news_brake`: `action` (`alert`, `block`, `release`), `enforced` (falso enquanto o freio só registra), `headline`, `source`, `target`, `value_usd`, `reason`, `until`. Sem `symbol`, vale para todos os pares. O freio só bloqueia compra nova.
 - `cdi`: `quote`, `idle_quote`, `yield_quote`, `accrued_quote`, `annual_rate_pct`. É uma conta à parte e não entra no resultado dos trades.
+
+### Garimpo
+
+O bot manda um sinal `garimpo` por moeda a cada vela diária, com o bolso inteiro (caixa, fatias abertas, operações do dia, CDI e taxas). O formato está no README da API ([bnc-trd-api#6](https://github.com/lccoronel/bnc-trd-api/pull/6)). O último de cada moeda vem na visão geral. A API deixa o `garimpo` fora da linha do tempo padrão, então o painel pede o histórico à parte com `kinds=garimpo` e monta a lista de compras e vendas a partir dele. Se a API ainda não conhecer o `garimpo`, o painel segue sem a seção, sem erro.
 
 Todos os horários exibidos usam `America/Sao_Paulo`.
 

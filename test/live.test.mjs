@@ -10,6 +10,10 @@ import {
   brakeState,
   fetchOverview,
   fetchTimeline,
+  garimpoPocket,
+  garimpoPockets,
+  garimpoTotals,
+  garimpoTrades,
   mergeTimeline,
   newestTime,
   normalizeOverview,
@@ -337,5 +341,119 @@ describe("tela", () => {
     assert.match(lib.slice(0, 600), /Apache License/);
     assert.match(license, /Apache License/);
     assert.match(html, /tradingview\.com/);
+  });
+});
+
+describe("Garimpo", () => {
+  const signal = (at, data, symbol = "BTCBRL") =>
+    normalizeSignal({ id: `gar-${symbol}-${at}`, kind: "garimpo", occurred_at: at, symbol, data });
+  const book = {
+    action: "hold",
+    candle_open: "2026-12-14T00:00:00Z",
+    price: "400000",
+    high: "600000",
+    high_window_days: 90,
+    drop_pct: "33.33",
+    buy_below: "360000",
+    trigger_drop_pct: "40",
+    target_pct: "100",
+    max_slices: 3,
+    capital_quote: "3000",
+    cash_quote: "2010.5",
+    equity_quote: "3010.5",
+    realized_pnl_quote: "0",
+    cdi_total_quote: "10.5",
+    fees_quote: "1",
+    closed_slices: 0,
+    brake_would_block: false,
+    slices: [{ id: "2026-11-01-1", opened_at: "2026-11-01T00:00:00Z", day: "2026-11-01", price: "333000", quantity: "0.003", cost_quote: "1000", target_price: "666000" }],
+    trades: [],
+  };
+
+  test("o sinal garimpo passa pela visão geral como os outros sinais", () => {
+    const ov = normalizeOverview({ signals: [{ id: "g1", kind: "garimpo", occurred_at: T0.toISOString(), symbol: "btcbrl", data: book }] });
+    assert.equal(ov.signals.length, 1);
+    assert.equal(ov.signals[0].symbol, "BTCBRL");
+    assert.equal(signalsFor(ov.signals, "BTCBRL").garimpo.id, "g1");
+  });
+
+  test("bolso: caixa, fatia a preço de hoje, quanto falta para o alvo e para a próxima compra", () => {
+    const p = garimpoPocket(signal(T0.toISOString(), book), 450000, T0);
+    assert.equal(p.capital, 3000);
+    assert.equal(p.cash, 2010.5);
+    assert.equal(p.slices.length, 1);
+    const s = p.slices[0];
+    assert.equal(s.value, 0.003 * 450000);
+    assert.ok(Math.abs(s.gain - 350) < 1e-6);
+    assert.ok(Math.abs(s.toTargetPct - 48) < 1e-9);
+    assert.equal(s.daysOpen, 44);
+    assert.ok(Math.abs(p.equity - (2010.5 + 1350)) < 1e-6);
+    assert.ok(Math.abs(p.result - 360.5) < 1e-6);
+    assert.equal(p.buyBelow, 360000);
+    assert.ok(Math.abs(p.toBuyPct - -20) < 1e-9);
+  });
+
+  test("sem preço de hoje usa o fechamento do sinal; fatias cheias não mostram próxima compra", () => {
+    const full = { ...book, buy_below: "0", slices: [book.slices[0], { ...book.slices[0], id: "b" }, { ...book.slices[0], id: "c" }] };
+    const p = garimpoPocket(signal(T0.toISOString(), full), null, T0);
+    assert.equal(p.price, 400000);
+    assert.equal(p.buyBelow, null);
+    assert.equal(p.toBuyPct, null);
+  });
+
+  test("um bolso por moeda, do último sinal, e soma por moeda de cotação", () => {
+    const older = signal("2026-12-13T00:01:30Z", { ...book, cash_quote: "1" });
+    const newer = signal("2026-12-14T00:01:30Z", book);
+    const eth = signal("2026-12-14T00:01:30Z", { ...book, price: "15000", slices: [], cash_quote: "3000", capital_quote: "3000" }, "ETHBRL");
+    const pockets = garimpoPockets([older, newer, eth], {}, T0);
+    assert.deepEqual(pockets.map((p) => p.symbol), ["BTCBRL", "ETHBRL"]);
+    assert.equal(pockets[0].cash, 2010.5);
+    const [t] = garimpoTotals(pockets);
+    assert.equal(t.quote, "BRL");
+    assert.equal(t.capital, 6000);
+    assert.equal(t.openSlices, 1);
+  });
+
+  test("compras e vendas vêm dos sinais da linha do tempo, sem repetir", () => {
+    const buy = { side: "buy", slice_id: "s1", price: "100", quantity: "9.99", value_quote: "1000", fee_quote: "1" };
+    const sell = { side: "sell", slice_id: "s1", price: "201", quantity: "9.99", value_quote: "2007.99", fee_quote: "2", pnl_quote: "1005.99", held_days: 120 };
+    const items = [
+      { kind: "garimpo", id: "a", occurred_at: "2026-01-02T00:01:00Z", symbol: "ETHBRL", data: { ...book, candle_open: "2026-01-01T00:00:00Z", trades: [buy] } },
+      { kind: "garimpo", id: "a2", occurred_at: "2026-01-02T00:02:00Z", symbol: "ETHBRL", data: { ...book, trades: [buy] } },
+      { kind: "garimpo", id: "b", occurred_at: "2026-05-02T00:01:00Z", symbol: "ETHBRL", data: { ...book, candle_open: "2026-05-01T00:00:00Z", trades: [sell] } },
+    ].map(normalizeTimelineItem);
+    const trades = garimpoTrades(items);
+    assert.deepEqual(trades.map((t) => t.side), ["sell", "buy"]);
+    assert.equal(trades[0].pnl, 1005.99);
+    assert.equal(trades[0].heldDays, 120);
+    assert.equal(trades[1].day, "2026-01-01");
+    assert.equal(trades[1].pnl, null);
+  });
+
+  test("exemplo: BTC e ETH com bolso próprio, SOL sem Garimpo, histórico fora da linha do tempo padrão", async () => {
+    const sample = sampleLive(T0);
+    const ov = normalizeOverview(sample.overview);
+    const pockets = garimpoPockets(ov.signals, {}, T0);
+    assert.deepEqual(pockets.map((p) => p.symbol), ["BTCBRL", "ETHBRL"]);
+    for (const p of pockets) {
+      assert.equal(p.capital, 3000);
+      assert.ok(p.slices.length >= 1 && p.slices.length <= 3);
+      assert.ok(Math.abs(p.equity - Number(sample.overview.signals.find((s) => s.kind === "garimpo" && s.symbol === p.symbol).data.equity_quote)) < 0.01);
+    }
+    const items = sample.timeline.items.map(normalizeTimelineItem).filter(Boolean);
+    const trades = garimpoTrades(items);
+    assert.ok(trades.some((t) => t.side === "sell" && t.pnl > 0));
+
+    const server = createExampleApi();
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const base = `http://127.0.0.1:${server.address().port}`;
+      const plain = await fetchTimeline(base, { limit: 1000 });
+      assert.ok(plain.items.every((i) => i.kind !== "garimpo"));
+      const only = await fetchTimeline(base, { kinds: ["garimpo"], limit: 1000 });
+      assert.ok(only.items.length > 0 && only.items.every((i) => i.kind === "garimpo"));
+    } finally {
+      server.close();
+    }
   });
 });

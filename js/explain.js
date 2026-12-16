@@ -119,6 +119,22 @@ export const GLOSSARY = [
     text: "A corretora cobra para executar a ordem. O painel é aproximado. No simulado a estimativa de taxa já pode estar descontada do resultado. Em testnet e ao vivo o número não inclui a taxa, nem o funding.",
   },
   {
+    term: "Maré",
+    text: "Nome da estratégia principal do bot: a média longa diária com a banda de 2%. Fica comprada na tendência de alta e sai quando o preço cai abaixo da banda.",
+  },
+  {
+    term: "Garimpo",
+    text: "Módulo de quedas que roda junto com a Maré, com dinheiro e posições próprios. Quando o preço fica 40% abaixo da máxima de 90 dias, compra 1/3 do bolso, até 3 fatias, e vende cada fatia quando ela dobra (+100%). As vendas e o stop da Maré nunca mexem no Garimpo.",
+  },
+  {
+    term: "Fatia (Garimpo)",
+    text: "Cada compra do Garimpo. Tem o próprio preço de compra e o próprio alvo, o dobro desse preço. Uma fatia nova só entra pelo menos 10% abaixo da fatia mais barata.",
+  },
+  {
+    term: "Bolso (Garimpo)",
+    text: "O dinheiro do Garimpo em uma moeda: o caixa parado, que rende CDI simulado, mais as fatias abertas a preço de hoje.",
+  },
+  {
     term: "Média longa diária",
     text: "Média do preço de fechamento dos últimos dias (100 para BTC e ETH, 200 para SOL no plano). O plano fica comprado quando o preço fecha acima dela e fica de fora quando fecha abaixo.",
   },
