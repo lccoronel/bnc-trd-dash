@@ -20,12 +20,16 @@ import {
   formatWinRate,
 } from "./format.js";
 import {
+  GARIMPO_KIND,
   REGIME_TEXT,
   STALE_TEXT,
   assetOf,
   brakeState,
   fetchOverview,
   fetchTimeline,
+  garimpoPockets,
+  garimpoTotals,
+  garimpoTrades,
   mergeTimeline,
   newestTime,
   normalizeOverview,
@@ -51,6 +55,9 @@ const els = {
   avisos: $("#avisos"),
   kpis: $("#kpis"),
   pares: $("#pares"),
+  garimpoResumo: $("#garimpo-resumo"),
+  garimpoBolsos: $("#garimpo-bolsos"),
+  garimpoHistorico: $("#garimpo-historico"),
   paresGrafico: $("#pares-grafico"),
   intervalos: $("#intervalos"),
   grafico: $("#grafico-preco"),
@@ -83,6 +90,7 @@ const state = {
   mode: "",
   overview: null,
   timeline: [],
+  garimpoTimeline: [], // sinais do Garimpo: a API só manda quando pedido com kinds=garimpo
   cursor: { before: null, beforeId: "", done: true },
   freshIds: new Set(),
   error: null,
@@ -246,6 +254,7 @@ function resetData() {
   state.controller?.abort();
   state.overview = null;
   state.timeline = [];
+  state.garimpoTimeline = [];
   state.cursor = { before: null, beforeId: "", done: true };
   state.freshIds.clear();
   state.error = null;
@@ -312,7 +321,9 @@ function loadExample() {
   if (state.overview?.example) return;
   const sample = sampleLive(new Date());
   state.overview = { ...normalizeOverview(sample.overview), example: true };
-  state.timeline = sample.timeline.items.map(normalizeTimelineItem).filter(Boolean);
+  const items = sample.timeline.items.map(normalizeTimelineItem).filter(Boolean);
+  state.timeline = items.filter((i) => i.kind !== GARIMPO_KIND);
+  state.garimpoTimeline = items.filter((i) => i.kind === GARIMPO_KIND);
   state.cursor = { before: null, beforeId: "", done: true };
   state.legacy = false;
 }
@@ -337,6 +348,23 @@ async function loadLive(signal) {
     state.timeline = mergeTimeline(state.timeline, page.items, 5000);
   }
   state.freshIds = first ? new Set() : new Set(state.timeline.filter((i) => !previousIds.has(i.id)).map((i) => i.id));
+  if (!state.legacy) await loadGarimpo(signal);
+}
+
+/**
+ * Histórico do Garimpo, à parte da linha do tempo principal. Se a API ainda
+ * não conhece o kind garimpo, o painel segue sem o histórico.
+ */
+async function loadGarimpo(signal) {
+  const hasPockets = state.overview.signals.some((s) => s.kind === GARIMPO_KIND);
+  if (!hasPockets && !state.garimpoTimeline.length) return;
+  try {
+    const after = newestTime(state.garimpoTimeline);
+    const page = await fetchTimeline(state.apiBaseUrl, { mode: state.overview.mode, kinds: [GARIMPO_KIND], after, limit: after ? 200 : 1000, signal });
+    state.garimpoTimeline = mergeTimeline(state.garimpoTimeline, page.items, 5000);
+  } catch (error) {
+    if (error?.name === "AbortError") throw error;
+  }
 }
 
 async function loadOlder() {
@@ -404,6 +432,7 @@ async function loadDaily(signal) {
   );
   renderPairs();
   renderKpis();
+  renderGarimpo();
 }
 
 function dailyFor(pair) {
@@ -435,6 +464,7 @@ function renderAll() {
   renderNotices();
   renderKpis();
   renderPairs();
+  renderGarimpo();
   renderChartTabs();
   renderPerformance();
   renderTimeline();
@@ -651,6 +681,112 @@ function pairCard(pair) {
   );
 
   return el("article", { class: `pair${pos?.stale ? " stale" : ""}`, "data-symbol": pair.symbol, "data-selected": String(state.selected === pair.symbol), tabindex: "0", title: "Ver no gráfico" }, [head, el("div", { class: "pair-chips" }, chips), ...blocks]);
+}
+
+/* ---------- Garimpo ---------- */
+
+function garimpoPrices() {
+  const prices = {};
+  for (const [key, data] of state.daily) {
+    const [symbol, market] = key.split("|");
+    if (market !== "spot" && prices[symbol] != null) continue;
+    const close = data?.candles?.at(-1)?.close;
+    if (close != null) prices[symbol] = close;
+  }
+  return prices;
+}
+
+function renderGarimpo() {
+  const ov = state.overview;
+  if (!ov) return;
+  const pockets = garimpoPockets(ov.signals, garimpoPrices());
+  if (!pockets.length) {
+    els.garimpoResumo.replaceChildren();
+    els.garimpoBolsos.replaceChildren(el("p", { class: "waiting" }, state.legacy ? "Este modo da API não mostra o Garimpo." : "O bot ainda não mandou o Garimpo. Os bolsos aparecem depois da primeira vela diária com o módulo ligado."));
+    els.garimpoHistorico.replaceChildren();
+    return;
+  }
+  const totals = garimpoTotals(pockets);
+  els.garimpoResumo.replaceChildren(
+    ...totals.flatMap((t) => [
+      kpi("i-coins", `Bolsos (${t.pairs} ${t.pairs === 1 ? "moeda" : "moedas"})`, formatMoney(t.equity, t.quote), "", `Começou com ${formatMoney(t.capital, t.quote)}`),
+      kpi("i-wave", "Resultado do Garimpo", formatMoney(t.result, t.quote, { signed: true }), tone(t.result), t.resultPct != null ? `${formatSignedPercent(t.resultPct)} sobre o capital, com as fatias a preço de hoje` : ""),
+      kpi("i-check", "Lucro já vendido", formatMoney(t.realized, t.quote, { signed: true }), tone(t.realized), `${formatCount(t.closedSlices)} ${t.closedSlices === 1 ? "fatia vendida" : "fatias vendidas"} · ${formatCount(t.openSlices)} ${t.openSlices === 1 ? "aberta" : "abertas"}`),
+      kpi("i-clock", "CDI do caixa", formatMoney(t.cdi, t.quote, { signed: true }), t.cdi ? "gain" : "", `Taxas pagas ${formatMoney(t.fees, t.quote)}`),
+    ]),
+  );
+  els.garimpoBolsos.replaceChildren(...pockets.map(pocketCard));
+  const trades = garimpoTrades(state.garimpoTimeline).slice(0, 200);
+  els.garimpoHistorico.replaceChildren(...(trades.length ? trades.map(garimpoRow) : [el("li", { class: "tl-empty" }, "Nenhuma compra ou venda do Garimpo ainda.")]));
+}
+
+function pocketCard(p) {
+  const q = quoteOf(p.symbol);
+  const head = el("div", { class: "pair-head" }, [
+    el("span", { class: "coin", "data-asset": assetOf(p.symbol) }, assetOf(p.symbol).slice(0, 4)),
+    el("span", { class: "pair-name" }, [el("strong", {}, p.symbol), el("span", {}, `Garimpo · começou com ${formatMoney(p.capital, q)}`)]),
+    el("span", { class: "pair-price" }, [
+      el("strong", {}, formatMoney(p.equity, q)),
+      el("span", { class: tone(p.result) }, p.resultPct != null ? `${formatSignedPercent(p.resultPct)} no bolso` : ""),
+    ]),
+  ]);
+
+  const chips = [chip(`Fatias: ${p.slices.length} de ${p.maxSlices}`, p.slices.length ? "chip-gold" : "", "i-coins")];
+  if (p.buyBelow != null) {
+    chips.push(chip(`Compra abaixo de ${formatQuotePrice(p.buyBelow)}`, "chip-flat", "i-entry", p.toBuyPct != null ? `O preço precisa cair ${plainPercent(p.toBuyPct)} para a próxima compra (${p.triggerDropPct ?? 40}% abaixo da máxima de ${p.highWindowDays ?? 90} dias).` : ""));
+  } else if (p.slices.length >= p.maxSlices) {
+    chips.push(chip("Fatias cheias: sem compra nova", "chip-warn", "i-info"));
+  }
+  if (p.brakeWouldBlock) chips.push(chip("Freio: bloquearia compra", "chip-warn", "i-brake", "O freio de notícias seguraria uma compra nova do Garimpo. Vendas nunca são seguradas."));
+  if (p.dropPct != null && p.high != null) chips.push(chip(`${formatSignedPercent(-p.dropPct)} da máxima`, "", "i-wave", `Máxima de ${p.highWindowDays ?? 90} dias: ${formatQuotePrice(p.high)}.`));
+
+  const blocks = p.slices.map((s) =>
+    el("div", { class: "pair-block" }, [
+      el("div", { class: "pair-block-title" }, [svg("i-entry"), `Fatia de ${s.day ? formatDay(s.day) : "—"}`, el("span", { class: `right ${tone(s.gain)}` }, s.gain != null ? `${formatMoney(s.gain, q, { signed: true })} (${formatSignedPercent(s.gainPct)})` : "")]),
+      factList([
+        ["Comprou a", formatQuotePrice(s.price)],
+        ["Vende a", formatQuotePrice(s.target)],
+        ["Valor hoje", s.value != null ? formatMoney(s.value, q) : "—"],
+        ["Aberta há", s.daysOpen != null ? `${formatCount(s.daysOpen)} ${s.daysOpen === 1 ? "dia" : "dias"}` : "—"],
+      ]),
+      el("span", { class: "faint" }, s.toTargetPct != null ? (s.toTargetPct > 0 ? `Falta subir ${plainPercent(s.toTargetPct)} para o alvo de +${p.targetPct ?? 100}%.` : "No alvo: vende no fechamento do dia.") : ""),
+    ]),
+  );
+  if (!p.slices.length) {
+    blocks.push(el("div", { class: "pair-block" }, [el("div", { class: "pair-block-title" }, [svg("i-shield"), "Sem fatia aberta"]), el("span", { class: "faint" }, `Esperando o preço cair ${p.triggerDropPct ?? 40}% da máxima de ${p.highWindowDays ?? 90} dias.`)]));
+  }
+  blocks.push(
+    el("div", { class: "pair-block" }, [
+      el("div", { class: "pair-block-title" }, [svg("i-coins"), "Caixa do bolso", el("span", { class: "right" }, formatMoney(p.cash, q))]),
+      el("span", { class: "faint" }, `Lucro vendido ${formatMoney(p.realized, q, { signed: true })} · CDI ${formatMoney(p.cdi, q, { signed: true })} · taxas ${formatMoney(p.fees, q)}${p.at ? ` · atualizado ${formatAgo(p.at)}` : ""}`),
+    ]),
+  );
+  return el("article", { class: "pair pocket", "data-symbol": p.symbol }, [head, el("div", { class: "pair-chips" }, chips), ...blocks]);
+}
+
+function garimpoRow(t) {
+  const q = quoteOf(t.symbol);
+  const sell = t.side === "sell";
+  const title = sell ? `Venda · ${t.symbol} ${formatMoney(t.pnl, q, { signed: true })}` : `Compra · ${t.symbol}`;
+  const text = [
+    `${formatMoney(t.value, q)} a ${formatQuotePrice(t.price)}`,
+    sell && t.heldDays != null ? `fatia ficou ${formatCount(t.heldDays)} dias` : "",
+    t.fee != null ? `taxa ${formatMoney(t.fee, q)}` : "",
+  ].filter(Boolean).join(" · ");
+  return el("li", { class: "tl" }, [
+    el("span", { class: `tl-icon ${sell ? (t.pnl >= 0 ? "up" : "down") : "gold"}` }, svg(sell ? "i-check" : "i-entry")),
+    el("div", { class: "tl-body" }, [el("div", { class: "tl-title" }, title), el("div", { class: "tl-text" }, text)]),
+    el("time", { class: "tl-time", datetime: t.day || "" }, t.day ? formatDay(t.day) : "—"),
+  ]);
+}
+
+function plainPercent(value) {
+  return formatSignedPercent(Math.abs(value)).replace("+", "");
+}
+
+function formatDay(day) {
+  const [y, m, d] = String(day).slice(0, 10).split("-");
+  return y && m && d ? `${d}/${m}/${y.slice(2)}` : String(day);
 }
 
 function factList(facts) {
@@ -907,6 +1043,10 @@ function describeItem(item) {
       const action = { alert: "Alerta de notícia", block: d.enforced ? "Freio bloqueou compras novas" : "Freio bloquearia compras novas (só registro)", release: "Freio liberado" }[d.action] || "Freio de notícias";
       const text = [d.headline, d.source && `fonte: ${d.source}`, d.target && `alvo: ${d.target}`, d.value_usd && `US$ ${Number(d.value_usd).toLocaleString("pt-BR")}`, d.reason].filter(Boolean).join(" · ");
       return { icon: "i-brake", tone: d.action === "release" ? "up" : d.enforced && d.action === "block" ? "down" : "warn", title: `${action} · ${where}`, text };
+    }
+    if (item.kind === GARIMPO_KIND) {
+      const n = (d.trades || []).length;
+      return { icon: "i-coins", tone: "gold", title: `Garimpo · ${where}`, text: n ? `${n} ${n === 1 ? "operação" : "operações"} no dia` : "sem compra nem venda no dia" };
     }
     const cq = d.quote || q;
     return { icon: "i-coins", tone: "gold", title: `CDI simulado · ${where}`, text: [d.idle_quote != null && `${formatMoney(d.idle_quote, cq)} parados`, d.yield_quote != null && `renderam ${formatMoney(d.yield_quote, cq)}`, d.accrued_quote != null && `acumulado ${formatMoney(d.accrued_quote, cq)}`, d.annual_rate_pct && `${String(d.annual_rate_pct).replace(".", ",")}% ao ano`].filter(Boolean).join(" · ") };

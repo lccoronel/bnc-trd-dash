@@ -26,7 +26,9 @@ export const LIVE_ENDPOINTS = {
   timeline: "/api/v1/timeline",
 };
 
-export const SIGNAL_KINDS = ["regime", "news_brake", "cdi"];
+export const SIGNAL_KINDS = ["regime", "news_brake", "cdi", "garimpo"];
+/** O Garimpo fica fora da linha do tempo padrão da API; o painel pede à parte. */
+export const GARIMPO_KIND = "garimpo";
 export const EVENT_KINDS = ["order", "trade"];
 export const TIMELINE_LIMIT = 200;
 export const MAX_TIMELINE_ITEMS = 1000;
@@ -483,4 +485,152 @@ export function unrealized(position, price) {
   const sign = position.positionSide === "short" ? -1 : 1;
   const value = (mark - entry) * qty * sign;
   return { value, pct: ((mark - entry) / entry) * 100 * sign };
+}
+
+/* ---------- Garimpo (módulo de quedas, separado da Maré) ---------- */
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function num(value) {
+  const n = toNumber(value);
+  return n == null || !Number.isFinite(n) ? null : n;
+}
+
+/**
+ * Bolso do Garimpo de uma moeda a partir do último sinal `garimpo`.
+ * Com `price` (preço de agora), refaz o valor das fatias; sem ele, usa o
+ * fechamento que o bot mandou. O caixa já inclui o CDI que o bot creditou.
+ */
+export function garimpoPocket(signal, price = null, now = new Date()) {
+  if (!signal || signal.kind !== GARIMPO_KIND) return null;
+  const d = signal.data || {};
+  const close = num(d.price);
+  const mark = num(price) ?? close;
+  const capital = num(d.capital_quote) ?? 0;
+  const cash = num(d.cash_quote) ?? 0;
+  const slices = (Array.isArray(d.slices) ? d.slices : [])
+    .map((raw) => {
+      const qty = num(raw?.quantity) ?? 0;
+      const cost = num(raw?.cost_quote) ?? 0;
+      const entry = num(raw?.price);
+      const target = num(raw?.target_price);
+      const openedAt = parseTime(raw?.opened_at);
+      const value = mark != null ? qty * mark : null;
+      return {
+        id: text(raw?.id),
+        day: text(raw?.day),
+        openedAt,
+        price: entry,
+        quantity: qty,
+        cost,
+        target,
+        value,
+        gain: value != null ? value - cost : null,
+        gainPct: value != null && cost ? ((value - cost) / cost) * 100 : null,
+        toTargetPct: target != null && mark ? ((target - mark) / mark) * 100 : null,
+        daysOpen: openedAt ? Math.max(0, Math.floor((now.getTime() - openedAt.getTime()) / DAY_MS)) : null,
+      };
+    })
+    .sort((a, b) => (a.openedAt?.getTime() ?? 0) - (b.openedAt?.getTime() ?? 0));
+  const held = slices.reduce((sum, s) => sum + (s.value ?? s.cost), 0);
+  const equity = mark != null ? cash + held : num(d.equity_quote) ?? cash;
+  const buyBelow = num(d.buy_below);
+  const maxSlices = num(d.max_slices) ?? 3;
+  return {
+    symbol: signal.symbol,
+    at: signal.occurredAt,
+    candleOpen: parseTime(d.candle_open),
+    action: text(d.action),
+    note: text(d.note),
+    price: mark,
+    close,
+    high: num(d.high),
+    highWindowDays: num(d.high_window_days),
+    dropPct: num(d.drop_pct),
+    triggerDropPct: num(d.trigger_drop_pct),
+    targetPct: num(d.target_pct),
+    buyBelow: buyBelow && slices.length < maxSlices ? buyBelow : null,
+    toBuyPct: buyBelow && mark && slices.length < maxSlices ? ((buyBelow - mark) / mark) * 100 : null,
+    maxSlices,
+    capital,
+    cash,
+    equity,
+    result: equity - capital,
+    resultPct: capital ? ((equity - capital) / capital) * 100 : null,
+    realized: num(d.realized_pnl_quote) ?? 0,
+    cdi: num(d.cdi_total_quote) ?? 0,
+    fees: num(d.fees_quote) ?? 0,
+    closedSlices: num(d.closed_slices) ?? 0,
+    brakeWouldBlock: d.brake_would_block === true,
+    slices,
+  };
+}
+
+/** Um bolso por moeda, do último sinal de cada uma. `prices` é { SYMBOL: preço }. */
+export function garimpoPockets(signals, prices = {}, now = new Date()) {
+  const latest = new Map();
+  for (const s of signals || []) {
+    if (s?.kind !== GARIMPO_KIND || !s.symbol) continue;
+    const current = latest.get(s.symbol);
+    if (!current || s.occurredAt > current.occurredAt) latest.set(s.symbol, s);
+  }
+  return [...latest.values()]
+    .map((s) => garimpoPocket(s, prices[s.symbol], now))
+    .filter(Boolean)
+    .sort((a, b) => a.symbol.localeCompare(b.symbol));
+}
+
+/** Soma dos bolsos. Moedas de cotação diferentes não se somam: devolve uma soma por moeda. */
+export function garimpoTotals(pockets) {
+  const byQuote = new Map();
+  for (const p of pockets || []) {
+    const q = quoteOf(p.symbol) || "BRL";
+    if (!byQuote.has(q)) byQuote.set(q, { quote: q, capital: 0, equity: 0, cash: 0, realized: 0, cdi: 0, fees: 0, openSlices: 0, closedSlices: 0, pairs: 0 });
+    const t = byQuote.get(q);
+    t.capital += p.capital;
+    t.equity += p.equity;
+    t.cash += p.cash;
+    t.realized += p.realized;
+    t.cdi += p.cdi;
+    t.fees += p.fees;
+    t.openSlices += p.slices.length;
+    t.closedSlices += p.closedSlices;
+    t.pairs += 1;
+  }
+  return [...byQuote.values()].map((t) => ({ ...t, result: t.equity - t.capital, resultPct: t.capital ? ((t.equity - t.capital) / t.capital) * 100 : null }));
+}
+
+/**
+ * Compras e vendas do Garimpo tiradas dos sinais da linha do tempo
+ * (kinds=garimpo), sem repetir, da mais nova para a mais antiga.
+ */
+export function garimpoTrades(items) {
+  const byKey = new Map();
+  for (const item of items || []) {
+    const signal = item?.signal || (item?.kind === GARIMPO_KIND ? item : null);
+    if (!signal || signal.kind !== GARIMPO_KIND) continue;
+    const d = signal.data || {};
+    for (const raw of Array.isArray(d.trades) ? d.trades : []) {
+      const side = text(raw?.side).toLowerCase();
+      if (side !== "buy" && side !== "sell") continue;
+      const sliceId = text(raw?.slice_id);
+      const key = `${signal.symbol}|${sliceId}|${side}`;
+      if (byKey.has(key)) continue;
+      byKey.set(key, {
+        key,
+        symbol: signal.symbol,
+        side,
+        sliceId,
+        at: signal.occurredAt,
+        day: text(d.candle_open).slice(0, 10),
+        price: num(raw?.price),
+        quantity: num(raw?.quantity),
+        value: num(raw?.value_quote),
+        fee: num(raw?.fee_quote),
+        pnl: side === "sell" ? num(raw?.pnl_quote) ?? 0 : null,
+        heldDays: num(raw?.held_days),
+      });
+    }
+  }
+  return [...byKey.values()].sort((a, b) => (b.at?.getTime() ?? 0) - (a.at?.getTime() ?? 0) || b.key.localeCompare(a.key));
 }

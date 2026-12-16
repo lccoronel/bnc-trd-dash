@@ -4,6 +4,8 @@
  * aplicando o plano (média longa diária, banda de 2%, R$ 3.000 por par) a
  * essas velas. Mostra também os sinais que o bot ainda não manda (estado do
  * mercado, freio de notícias e CDI), para a tela já ter onde mostrá-los.
+ * O Garimpo (módulo de quedas) tem bolsos inventados em BTC e ETH, com
+ * fatias abertas e uma já vendida, separados da Maré.
  */
 import { band, sma, PLAN_DEFAULTS } from "./chart-math.js";
 import { brasiliaDayKey } from "./explain.js";
@@ -224,6 +226,135 @@ function regimeFor(sim, symbol) {
   };
 }
 
+const GARIMPO_CAPITAL = 3000;
+const GARIMPO_PLAN = [
+  {
+    symbol: "BTCBRL",
+    highFactor: 1.32,
+    cdi: 61.2,
+    slices: [{ ago: 140, factor: 0.78 }],
+    closed: [],
+  },
+  {
+    symbol: "ETHBRL",
+    highFactor: 1.48,
+    cdi: 34.8,
+    slices: [
+      { ago: 60, factor: 1.05 },
+      { ago: 25, factor: 0.92 },
+    ],
+    closed: [{ ago: 300, factor: 0.45, soldAgo: 190 }],
+  },
+];
+
+function garimpoDay(now, ago) {
+  return new Date(dayStart(now) - ago * DAY);
+}
+
+function ymd(date) {
+  return date.toISOString().slice(0, 10).replace(/-/g, "");
+}
+
+/**
+ * Bolsos de exemplo do Garimpo: o último sinal de cada moeda (para a visão
+ * geral) e um sinal por dia em que houve compra ou venda (para o histórico).
+ */
+export function sampleGarimpo(now = new Date()) {
+  const latest = [];
+  const history = [];
+  for (const plan of GARIMPO_PLAN) {
+    const candles = sampleCandles(plan.symbol, "1d", now);
+    const last = candles.filter((c) => c.closed).at(-1).close;
+    const fee = 0.001;
+    const buy = (ago, factor, cost) => {
+      const opened = garimpoDay(now, ago);
+      const price = last * factor;
+      const quantity = (cost * (1 - fee)) / price;
+      return { id: `${opened.toISOString().slice(0, 10)}-1`, opened, price, quantity, cost, target: price * 2, fee: cost * fee };
+    };
+    let cash = GARIMPO_CAPITAL;
+    let realized = 0;
+    let fees = 0;
+    let closedSlices = 0;
+    const events = [];
+    for (const c of plan.closed) {
+      const slice = buy(c.ago, c.factor, GARIMPO_CAPITAL / 3);
+      const soldAt = garimpoDay(now, c.soldAgo);
+      const sellPrice = slice.target * 1.01;
+      const value = slice.quantity * sellPrice;
+      const sellFee = value * fee;
+      const pnl = value - sellFee - slice.cost;
+      fees += slice.fee + sellFee;
+      realized += pnl;
+      cash += pnl;
+      closedSlices += 1;
+      events.push({ at: slice.opened, trade: { side: "buy", slice_id: slice.id, price: slice.price.toFixed(2), quantity: slice.quantity.toFixed(8), value_quote: slice.cost.toFixed(2), fee_quote: slice.fee.toFixed(2) } });
+      events.push({ at: soldAt, trade: { side: "sell", slice_id: slice.id, price: sellPrice.toFixed(2), quantity: slice.quantity.toFixed(8), value_quote: value.toFixed(2), fee_quote: sellFee.toFixed(2), pnl_quote: pnl.toFixed(2), held_days: c.ago - c.soldAgo } });
+    }
+    const open = [];
+    for (const o of plan.slices) {
+      const equityThen = cash + open.reduce((sum, s) => sum + s.cost, 0);
+      const slice = buy(o.ago, o.factor, Math.min(cash, equityThen / 3));
+      cash -= slice.cost;
+      fees += slice.fee;
+      open.push(slice);
+      events.push({ at: slice.opened, trade: { side: "buy", slice_id: slice.id, price: slice.price.toFixed(2), quantity: slice.quantity.toFixed(8), value_quote: slice.cost.toFixed(2), fee_quote: slice.fee.toFixed(2) } });
+    }
+    cash += plan.cdi;
+    const high = last * plan.highFactor;
+    const equity = cash + open.reduce((sum, s) => sum + s.quantity * last, 0);
+    const base = (at, action, trades) => ({
+      id: `exemplo-gar-${plan.symbol.toLowerCase()}-${ymd(at)}`,
+      kind: "garimpo",
+      occurred_at: new Date(at.getTime() + DAY + 90 * 1000).toISOString(),
+      symbol: plan.symbol,
+      mode: "dry_run",
+      data: {
+        action,
+        candle_open: at.toISOString(),
+        capital_quote: GARIMPO_CAPITAL.toFixed(2),
+        trigger_drop_pct: "40",
+        target_pct: "100",
+        max_slices: 3,
+        high_window_days: 90,
+        trades,
+      },
+    });
+    const lastDay = garimpoDay(now, 1);
+    latest.push({
+      ...base(lastDay, "hold", []),
+      data: {
+        ...base(lastDay, "hold", []).data,
+        seq: 400,
+        price: last.toFixed(2),
+        high: high.toFixed(2),
+        drop_pct: ((1 - last / high) * 100).toFixed(2),
+        buy_below: open.length < 3 ? (high * 0.6).toFixed(2) : "0",
+        cash_quote: cash.toFixed(2),
+        equity_quote: equity.toFixed(2),
+        realized_pnl_quote: realized.toFixed(2),
+        cdi_total_quote: plan.cdi.toFixed(2),
+        fees_quote: fees.toFixed(2),
+        closed_slices: closedSlices,
+        brake_would_block: false,
+        slices: open.map((s) => ({
+          id: s.id,
+          opened_at: s.opened.toISOString(),
+          day: s.opened.toISOString().slice(0, 10),
+          price: s.price.toFixed(2),
+          quantity: s.quantity.toFixed(8),
+          cost_quote: s.cost.toFixed(2),
+          target_price: s.target.toFixed(2),
+        })),
+      },
+    });
+    for (const e of events) history.push(base(e.at, "trade", [e.trade]));
+  }
+  history.push(...latest);
+  history.sort((a, b) => b.occurred_at.localeCompare(a.occurred_at) || (a.id < b.id ? 1 : -1));
+  return { signals: latest, timeline: history };
+}
+
 /** Visão geral e linha do tempo de exemplo, no formato das rotas novas. */
 export function sampleLive(now = new Date()) {
   const sims = PAIRS.map((p) => ({ symbol: p.symbol, ...simulate(p.symbol, now) }));
@@ -315,6 +446,9 @@ export function sampleLive(now = new Date()) {
     });
   }
 
+  const garimpo = sampleGarimpo(now);
+  signals.push(...garimpo.signals);
+
   const overview = {
     example: true,
     server_time: now.toISOString(),
@@ -356,7 +490,8 @@ export function sampleLive(now = new Date()) {
       market: e.market,
       [e.type]: e,
     })),
-    ...signals.map((s) => ({ ...s, mode: "dry_run" })),
+    ...signals.filter((s) => s.kind !== "garimpo").map((s) => ({ ...s, mode: "dry_run" })),
+    ...garimpo.timeline,
   ].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at) || (a.id < b.id ? 1 : -1));
 
   return { overview, timeline: { items: timeline, server_time: now.toISOString() } };
