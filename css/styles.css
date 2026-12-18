@@ -237,6 +237,12 @@ details.card > summary { cursor: pointer; font-weight: 800; }
 .button-ghost { background: transparent; color: var(--text); border-color: var(--line-strong); }
 .row-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .form-error { color: var(--loss); margin: 0; }
+.button-small { padding: 5px 10px; font-size: 0.82rem; justify-self: start; }
+.sheet { width: min(100% - 24px, 460px); border: 1px solid var(--line-strong); border-radius: 14px; background: var(--bg-card); color: var(--text); padding: 18px; }
+.sheet::backdrop { background: rgba(0, 0, 0, 0.6); }
+.sheet h2 { margin: 0; font-size: 1.1rem; }
+.sheet input:not([type="checkbox"]) { font: inherit; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--bg-inset); color: var(--text); }
+.sheet .warn-text { color: var(--warn); }
 .path { font-family: var(--mono); }
 .foot { max-width: 1280px; margin: 26px auto 0; color: var(--faint); font-size: 0.8rem; display: grid; gap: 4px; }
 .foot p { margin: 0; }

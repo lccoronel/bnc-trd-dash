@@ -205,9 +205,34 @@
     </main>
 
     <footer class="foot">
-      <p>Horários no horário de Brasília. Preços públicos da Binance, sem login. O painel só lê: não envia ordem nem token.</p>
+      <p>Horários no horário de Brasília. Preços públicos da Binance, sem login. O painel só lê, com uma exceção: o botão Vender agora do Garimpo deixa um pedido na API com a chave do painel, digitada por você.</p>
       <p>Gráficos feitos com <a href="https://www.tradingview.com/" rel="noopener" target="_blank">TradingView Lightweight Charts™</a>, licença Apache 2.0.</p>
     </footer>
+
+    <dialog id="venda-manual" class="sheet" aria-labelledby="venda-titulo">
+      <form method="dialog" id="form-venda" class="stack">
+        <h2 id="venda-titulo">Vender fatia agora</h2>
+        <div id="venda-resumo"></div>
+        <p id="venda-regra" class="hint"></p>
+        <div id="venda-chave-campo" class="stack">
+          <label for="venda-chave">Chave do painel</label>
+          <p class="hint" id="ajuda-chave">É a chave <span class="path">COMMAND_TOKEN</span> da API, diferente da chave do bot. Fica só neste navegador; nunca vai para o código.</p>
+          <input id="venda-chave" type="password" autocomplete="off" spellcheck="false" aria-describedby="ajuda-chave" />
+          <label class="inline-field"><input type="checkbox" id="venda-lembrar" checked /> Lembrar neste navegador</label>
+        </div>
+        <div id="venda-palavra-campo" class="stack" hidden>
+          <label for="venda-palavra">Esta venda usa dinheiro real. Digite VENDER para confirmar.</label>
+          <input id="venda-palavra" autocomplete="off" spellcheck="false" />
+        </div>
+        <p id="venda-estado" class="hint" role="status" aria-live="polite"></p>
+        <p id="venda-erro" class="form-error" hidden></p>
+        <div class="row-actions">
+          <button type="button" class="button" id="venda-confirmar">Vender</button>
+          <button type="button" class="button button-ghost" id="venda-fechar">Cancelar</button>
+          <button type="button" class="button button-ghost" id="venda-esquecer-chave" hidden>Esquecer a chave</button>
+        </div>
+      </form>
+    </dialog>
 
     <script src="./js/config.js"></script>
     <script type="module" src="./js/app.js"></script>

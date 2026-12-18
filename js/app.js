@@ -39,6 +39,18 @@ import {
   unrealized,
 } from "./live.js";
 import { sampleCandles, sampleLive } from "./sample-live.js";
+import {
+  LIVE_CONFIRM_WORD,
+  commandStatusText,
+  estimateManualSale,
+  needsConfirmWord,
+  newCommandId,
+  postSellCommand,
+  readCommandKey,
+  rebuyAfterSale,
+  waitForCommand,
+  writeCommandKey,
+} from "./commands.js";
 
 const STORAGE_KEY = "bnc-trd-dash.apiBaseUrl";
 const REFRESH_MS = 15_000;
@@ -81,6 +93,20 @@ const els = {
   fonte: $("#fonte-atual"),
   esquecer: $("#botao-esquecer"),
   exemplo: $("#botao-exemplo"),
+  venda: $("#venda-manual"),
+  vendaTitulo: $("#venda-titulo"),
+  vendaResumo: $("#venda-resumo"),
+  vendaRegra: $("#venda-regra"),
+  vendaChaveCampo: $("#venda-chave-campo"),
+  vendaChave: $("#venda-chave"),
+  vendaLembrar: $("#venda-lembrar"),
+  vendaPalavraCampo: $("#venda-palavra-campo"),
+  vendaPalavra: $("#venda-palavra"),
+  vendaEstado: $("#venda-estado"),
+  vendaErro: $("#venda-erro"),
+  vendaConfirmar: $("#venda-confirmar"),
+  vendaFechar: $("#venda-fechar"),
+  vendaEsquecerChave: $("#venda-esquecer-chave"),
 };
 
 const state = {
@@ -109,6 +135,8 @@ const state = {
   chartSource: "",
   chartError: "",
   controller: null,
+  pockets: [], // bolsos do Garimpo como estão na tela, para o botão de venda
+  sale: null, // venda manual aberta no diálogo: { id, symbol, sliceId, mode, sent, done, controller }
 };
 
 const charts = { lib: null, price: null, equity: null, days: null };
@@ -141,6 +169,18 @@ function boot() {
     renderTimeline();
   });
   els.maisLinha.addEventListener("click", loadOlder);
+  els.garimpoBolsos.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-sell-slice]");
+    if (button) openSale(button.dataset.sellSymbol, button.dataset.sellSlice);
+  });
+  els.vendaConfirmar.addEventListener("click", confirmSale);
+  els.vendaFechar.addEventListener("click", () => els.venda.close());
+  els.vendaEsquecerChave.addEventListener("click", () => {
+    writeCommandKey("");
+    els.vendaChave.value = "";
+    renderSaleKey();
+  });
+  els.venda.addEventListener("close", closeSale);
   els.tabela.querySelector("thead").addEventListener("click", (event) => {
     const button = event.target.closest("button[data-sort]");
     if (!button) return;
@@ -715,6 +755,7 @@ function renderGarimpo() {
       kpi("i-clock", "CDI do caixa", formatMoney(t.cdi, t.quote, { signed: true }), t.cdi ? "gain" : "", `Taxas pagas ${formatMoney(t.fees, t.quote)}`),
     ]),
   );
+  state.pockets = pockets;
   els.garimpoBolsos.replaceChildren(...pockets.map(pocketCard));
   const trades = garimpoTrades(state.garimpoTimeline).slice(0, 200);
   els.garimpoHistorico.replaceChildren(...(trades.length ? trades.map(garimpoRow) : [el("li", { class: "tl-empty" }, "Nenhuma compra ou venda do Garimpo ainda.")]));
@@ -750,6 +791,9 @@ function pocketCard(p) {
         ["Aberta há", s.daysOpen != null ? `${formatCount(s.daysOpen)} ${s.daysOpen === 1 ? "dia" : "dias"}` : "—"],
       ]),
       el("span", { class: "faint" }, s.toTargetPct != null ? (s.toTargetPct > 0 ? `Falta subir ${plainPercent(s.toTargetPct)} para o alvo de +${p.targetPct ?? 100}%.` : "No alvo: vende no fechamento do dia.") : ""),
+      s.id && !state.legacy
+        ? el("button", { type: "button", class: "button button-ghost button-small", "data-sell-symbol": p.symbol, "data-sell-slice": s.id }, "Vender agora")
+        : null,
     ]),
   );
   if (!p.slices.length) {
@@ -767,9 +811,10 @@ function pocketCard(p) {
 function garimpoRow(t) {
   const q = quoteOf(t.symbol);
   const sell = t.side === "sell";
-  const title = sell ? `Venda · ${t.symbol} ${formatMoney(t.pnl, q, { signed: true })}` : `Compra · ${t.symbol}`;
+  const title = sell ? `${t.manual ? "Venda manual" : "Venda"} · ${t.symbol} ${formatMoney(t.pnl, q, { signed: true })}` : `Compra · ${t.symbol}`;
   const text = [
     `${formatMoney(t.value, q)} a ${formatQuotePrice(t.price)}`,
+    t.manual ? "pedida no painel" : "",
     sell && t.heldDays != null ? `fatia ficou ${formatCount(t.heldDays)} dias` : "",
     t.fee != null ? `taxa ${formatMoney(t.fee, q)}` : "",
   ].filter(Boolean).join(" · ");
@@ -778,6 +823,142 @@ function garimpoRow(t) {
     el("div", { class: "tl-body" }, [el("div", { class: "tl-title" }, title), el("div", { class: "tl-text" }, text)]),
     el("time", { class: "tl-time", datetime: t.day || "" }, t.day ? formatDay(t.day) : "—"),
   ]);
+}
+
+/* ---------- venda manual de uma fatia do Garimpo ---------- */
+
+function findSlice(symbol, sliceId) {
+  const pocket = state.pockets.find((p) => p.symbol === symbol);
+  const slice = pocket?.slices.find((s) => s.id === sliceId);
+  return pocket && slice ? { pocket, slice } : null;
+}
+
+function saleMode(pocket) {
+  return pocket.mode || state.overview?.mode || "dry_run";
+}
+
+function openSale(symbol, sliceId) {
+  const found = findSlice(symbol, sliceId);
+  if (!found) return;
+  const { pocket, slice } = found;
+  const mode = saleMode(pocket);
+  if (state.sale?.symbol !== symbol || state.sale?.sliceId !== sliceId || state.sale?.done) {
+    // Um id por fatia enquanto o diálogo não termina: apertar de novo não cria outro pedido.
+    state.sale = { id: newCommandId(), symbol, sliceId, mode, sent: false, done: false, controller: null };
+  }
+  const q = quoteOf(symbol);
+  const est = estimateManualSale(slice, pocket.price);
+  const live = mode === "live";
+  els.vendaTitulo.textContent = `Vender agora a fatia de ${slice.day ? formatDay(slice.day) : "—"} · ${symbol}`;
+  els.vendaResumo.replaceChildren(
+    factList([
+      ["Modo", live ? "Dinheiro real" : formatMode(mode)],
+      ["Comprou a", formatQuotePrice(slice.price)],
+      ["Preço agora", est ? formatQuotePrice(est.price) : "—"],
+      ["Entra no caixa", est ? formatMoney(est.value, q) : "—"],
+      ["Resultado", est?.pnl != null ? `${formatMoney(est.pnl, q, { signed: true })} (${formatSignedPercent(est.pnlPct)})` : "—"],
+      ["Taxa (0,1%)", est ? formatMoney(est.fee, q) : "—"],
+    ]),
+    el("p", { class: "hint" }, `É uma estimativa com o preço desta tela. O bot vende só esta fatia, no preço do momento em que pegar o pedido (até 15 segundos depois).${live ? "" : " Simulado: nenhuma ordem vai para a Binance."}`),
+  );
+  const rebuy = rebuyAfterSale(pocket, sliceId);
+  els.vendaRegra.className = rebuy?.wouldBuy ? "hint warn-text" : "hint";
+  els.vendaRegra.textContent = rebuy
+    ? rebuy.wouldBuy
+      ? `A regra do Garimpo não muda: o preço está abaixo de ${formatQuotePrice(rebuy.below)}, então no próximo fechamento do dia ele compra uma fatia nova, perto do preço de agora, e paga a taxa de novo.`
+      : `A regra do Garimpo não muda: a próxima compra só entra se o preço fechar o dia abaixo de ${formatQuotePrice(rebuy.below)}.`
+    : "A regra do Garimpo não muda: o bot volta a avaliar no próximo fechamento do dia.";
+  els.vendaPalavraCampo.hidden = !needsConfirmWord(mode);
+  els.vendaPalavra.value = "";
+  els.vendaConfirmar.textContent = live ? "Vender com dinheiro real" : "Vender fatia (simulado)";
+  els.vendaConfirmar.disabled = state.example;
+  els.vendaFechar.textContent = "Cancelar";
+  setSaleError(state.example ? "Estes são dados de exemplo: a venda só funciona com a API de verdade." : "");
+  els.vendaEstado.textContent = state.sale.sent ? "Este pedido já foi enviado. Confirmar de novo só pergunta pelo mesmo pedido." : "";
+  renderSaleKey();
+  els.venda.showModal();
+}
+
+function renderSaleKey() {
+  const saved = readCommandKey();
+  els.vendaChaveCampo.hidden = Boolean(saved);
+  els.vendaEsquecerChave.hidden = !saved;
+}
+
+function setSaleError(message) {
+  els.vendaErro.textContent = message;
+  els.vendaErro.hidden = !message;
+}
+
+async function confirmSale() {
+  const sale = state.sale;
+  if (!sale || sale.done || state.example) return;
+  setSaleError("");
+  const key = readCommandKey() || els.vendaChave.value.trim();
+  if (!key) {
+    setSaleError("Digite a chave do painel.");
+    els.vendaChave.focus();
+    return;
+  }
+  if (needsConfirmWord(sale.mode) && els.vendaPalavra.value.trim().toUpperCase() !== LIVE_CONFIRM_WORD) {
+    setSaleError(`Digite ${LIVE_CONFIRM_WORD} para confirmar.`);
+    els.vendaPalavra.focus();
+    return;
+  }
+  sale.controller?.abort();
+  const controller = new AbortController();
+  sale.controller = controller;
+  els.vendaConfirmar.disabled = true;
+  els.vendaEstado.textContent = "Enviando o pedido…";
+  try {
+    const sent = await postSellCommand(state.apiBaseUrl, key, { id: sale.id, mode: sale.mode, symbol: sale.symbol, sliceId: sale.sliceId }, { signal: controller.signal });
+    sale.sent = true;
+    if (!readCommandKey() && els.vendaLembrar.checked) writeCommandKey(key);
+    els.vendaEstado.textContent = commandStatusText(sent);
+    const final = await waitForCommand(state.apiBaseUrl, key, sale.id, {
+      signal: controller.signal,
+      onUpdate: (c) => (els.vendaEstado.textContent = commandStatusText(c)),
+    });
+    finishSale(sale, final);
+  } catch (error) {
+    if (error?.name === "AbortError") return;
+    if (error?.status === 401) {
+      writeCommandKey("");
+      renderSaleKey();
+    }
+    setSaleError(error?.message || "Não deu para enviar o pedido.");
+    els.vendaEstado.textContent = sale.sent ? "O pedido pode estar na API. Confirmar de novo só pergunta pelo mesmo pedido." : "";
+    els.vendaConfirmar.disabled = false;
+  }
+}
+
+function finishSale(sale, command) {
+  if (!command || !["done", "failed", "expired"].includes(command.status)) {
+    els.vendaEstado.textContent = "O bot ainda não respondeu. A tela mostra a venda quando ela acontecer.";
+    els.vendaConfirmar.disabled = false;
+    return;
+  }
+  sale.done = true;
+  els.vendaFechar.textContent = "Fechar";
+  const r = command.result;
+  const q = quoteOf(sale.symbol);
+  if (command.status === "done" && r) {
+    els.vendaEstado.textContent = `Fatia vendida a ${formatQuotePrice(r.price)}. Entraram ${formatMoney(r.value, q)} no caixa, com resultado de ${formatMoney(r.pnl, q, { signed: true })}.`;
+  } else {
+    els.vendaEstado.textContent = commandStatusText(command);
+  }
+  poll(true);
+}
+
+function closeSale() {
+  const sale = state.sale;
+  if (!sale) return;
+  // Fechar o diálogo só para de esperar aqui: o pedido enviado continua na API.
+  sale.controller?.abort();
+  sale.controller = null;
+  if (sale.done) state.sale = null;
+  els.vendaChave.value = "";
+  els.vendaPalavra.value = "";
 }
 
 function plainPercent(value) {
