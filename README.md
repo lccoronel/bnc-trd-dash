@@ -1,6 +1,6 @@
 # Painel de operações
 
-Site estático que mostra em tempo real o que o bot está fazendo na Binance: se está no ar, posições, resultado, gráficos, linha do tempo e trades. A página só lê a API no navegador. Não fala com o bot, não guarda histórico e não tem token de gravação.
+Site estático que mostra em tempo real o que o bot está fazendo na Binance: se está no ar, posições, resultado, gráficos, linha do tempo e trades. A página lê a API no navegador e não guarda histórico. A única escrita é o botão **Vender agora** do Garimpo, que deixa um pedido na API com a chave do painel, digitada por você (veja abaixo). O painel não tem o token de gravação do bot.
 
 A API publicada é [bnc-trd-api](https://github.com/lccoronel/bnc-trd-api), em `https://bnc-trd-api.vercel.app`. O formato dos eventos está no contrato do bot, em [docs/api-relatorio.md](https://github.com/lccoronel/bnc-trd/blob/cursor/report-dashboard-events-152a/docs/api-relatorio.md) (pull request [bnc-trd#3](https://github.com/lccoronel/bnc-trd/pull/3)).
 
@@ -50,6 +50,15 @@ Tudo se atualiza sozinho a cada 15 segundos (o contador fica no topo; a busca pa
 - **Glossário** com os termos da tela, incluindo média longa, banda, estado do mercado, ADX, freio de notícias e CDI simulado.
 
 As velas vêm da API pública da Binance, sem login. Nos futuros, se `fapi.binance.com` não responder, o gráfico usa as velas do spot do mesmo par e avisa na legenda.
+
+## Vender agora uma fatia do Garimpo
+
+Cada fatia aberta do Garimpo tem um botão **Vender agora**. Ele abre uma confirmação com o preço de compra, o preço desta tela, quanto entraria no caixa depois da taxa de 0,1% e o resultado. A confirmação também diz o que a regra fará depois: se o preço continuar 40% abaixo da máxima de 90 dias, o Garimpo compra uma fatia nova no próximo fechamento do dia, perto do preço de agora.
+
+Ao confirmar, o painel faz `POST /api/v1/commands` com a chave do painel e um id novo no `Idempotency-Key` (confirmar de novo pergunta pelo mesmo pedido, não cria outro). O bot pergunta à API a cada 15 segundos, vende só aquela fatia no preço do momento e responde; o painel acompanha com `GET /api/v1/commands/{id}` e atualiza a tela quando a venda chega. Se o bot não pegar o pedido em 10 minutos, o pedido vence e nada é vendido.
+
+- **Chave do painel.** É o `COMMAND_TOKEN` da API, diferente da chave do bot. O painel pede na primeira venda e, se você deixar marcado, guarda só neste navegador (`localStorage`). Não vai para o código nem para o link. **Esquecer a chave** apaga do navegador.
+- **Simulado e dinheiro real.** No `dry_run` o botão diz "simulado". No `live` a confirmação pede que você digite VENDER. Hoje o Garimpo só existe no `dry_run`.
 
 ## O que a tela pede à API
 
@@ -113,7 +122,7 @@ node --test
 
 ## O que fica de fora
 
-- Token de gravação do bot, segredo e qualquer chamada que não seja GET.
+- Token de gravação do bot e segredo no código. A única chamada que não é GET é o pedido de venda manual, com a chave que você digita.
 - Histórico inventado no lugar das operações reais. O exemplo só aparece se você pedir ou se não houver endereço de API, e vem marcado como exemplo.
 
 ## Bibliotecas

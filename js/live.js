@@ -538,6 +538,7 @@ export function garimpoPocket(signal, price = null, now = new Date()) {
   const maxSlices = num(d.max_slices) ?? 3;
   return {
     symbol: signal.symbol,
+    mode: signal.mode || "",
     at: signal.occurredAt,
     candleOpen: parseTime(d.candle_open),
     action: text(d.action),
@@ -616,13 +617,17 @@ export function garimpoTrades(items) {
       const sliceId = text(raw?.slice_id);
       const key = `${signal.symbol}|${sliceId}|${side}`;
       if (byKey.has(key)) continue;
+      // Venda manual pelo painel: o dia é o da venda, não o da última vela.
+      const manual = side === "sell" && raw?.manual === true;
+      const executedAt = parseTime(raw?.executed_at);
       byKey.set(key, {
         key,
         symbol: signal.symbol,
         side,
         sliceId,
-        at: signal.occurredAt,
-        day: text(d.candle_open).slice(0, 10),
+        manual,
+        at: executedAt ?? signal.occurredAt,
+        day: manual && executedAt ? brasiliaDayKey(executedAt) : text(d.candle_open).slice(0, 10),
         price: num(raw?.price),
         quantity: num(raw?.quantity),
         value: num(raw?.value_quote),
