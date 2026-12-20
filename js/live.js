@@ -551,6 +551,8 @@ export function garimpoPocket(signal, price = null, now = new Date()) {
     triggerDropPct: num(d.trigger_drop_pct),
     targetPct: num(d.target_pct),
     buyBelow: buyBelow && slices.length < maxSlices ? buyBelow : null,
+    // Preço da venda manual desde a última compra: a próxima fatia só entra 10% abaixo.
+    manualSellPrice: num(d.manual_sell_price),
     toBuyPct: buyBelow && mark && slices.length < maxSlices ? ((buyBelow - mark) / mark) * 100 : null,
     maxSlices,
     capital,

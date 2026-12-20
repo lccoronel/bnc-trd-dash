@@ -35,15 +35,16 @@ describe("venda manual do Garimpo", () => {
     assert.equal(estimateManualSale({ quantity: 1, cost: 1 }, 0), null);
   });
 
-  test("avisa quando a regra vai comprar de novo no próximo fechamento", () => {
+  test("depois da venda, a próxima compra só entra 10% abaixo do preço vendido", () => {
     const pocket = { high: 14237.58, triggerDropPct: 40, price: 8160, slices: [{ id: "s1", price: 8019 }] };
     const r = rebuyAfterSale(pocket, "s1");
-    assert.ok(Math.abs(r.below - 8542.548) < 1e-6);
-    assert.equal(r.wouldBuy, true);
+    assert.ok(Math.abs(r.below - 7344) < 1e-9); // 8160 menos 10%, abaixo dos 8542,55 da queda de 40%
+    assert.equal(r.reference, 8160);
+    assert.equal(r.wouldBuy, false);
     const two = { ...pocket, slices: [{ id: "s1", price: 8019 }, { id: "s2", price: 7000 }] };
-    const r2 = rebuyAfterSale(two, "s1");
-    assert.equal(r2.below, 6300); // 10% abaixo da fatia que fica
-    assert.equal(r2.wouldBuy, false);
+    assert.equal(rebuyAfterSale(two, "s1").below, 6300); // 10% abaixo da fatia que fica
+    const earlier = { ...pocket, manualSellPrice: 7500 };
+    assert.equal(rebuyAfterSale(earlier, "s1").below, 6750); // vale a menor venda manual
   });
 
   test("envia o pedido com a chave do painel e o id no Idempotency-Key", async () => {

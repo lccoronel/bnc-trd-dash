@@ -445,6 +445,9 @@ describe("Garimpo", () => {
     assert.equal(b.day, "2026-12-15");
     const [pocket] = garimpoPockets(items.map((i) => i.signal || i), {}, T0);
     assert.equal(pocket.mode, "dry_run");
+    assert.equal(pocket.manualSellPrice, null);
+    const withRef = normalizeTimelineItem({ kind: "garimpo", id: "z", occurred_at: "2026-12-18T03:00:00Z", symbol: "ETHBRL", mode: "dry_run", data: { ...book, manual_sell_price: "8160" } });
+    assert.equal(garimpoPockets([withRef.signal || withRef], {}, T0)[0].manualSellPrice, 8160);
   });
 
   test("exemplo: BTC e ETH com bolso próprio, SOL sem Garimpo, histórico fora da linha do tempo padrão", async () => {

@@ -47,22 +47,29 @@ export function estimateManualSale(slice, price, feeRate = GARIMPO_FEE_RATE) {
   return { price: px, gross, fee, value, pnl, pnlPct: pnl != null && cost ? (pnl / cost) * 100 : null };
 }
 
+/** Folga do Garimpo: 10% abaixo da fatia mais barata e da venda manual. */
+export const GAP = 0.1;
+
 /**
- * O que acontece com a regra depois da venda: sem mudar nada, a próxima
- * compra entra no fechamento do dia se o preço estiver abaixo deste valor.
- * Sem outra fatia aberta, vale só a queda de 40% da máxima.
+ * Onde a próxima compra entra depois da venda a `salePrice`, com a mesma conta
+ * do bot: abaixo da queda de 40% da máxima, 10% abaixo da fatia mais barata
+ * que fica e 10% abaixo do preço da venda manual (vale a menor venda manual
+ * desde a última compra).
  */
-export function rebuyAfterSale(pocket, sliceId) {
+export function rebuyAfterSale(pocket, sliceId, salePrice = pocket?.price) {
   if (!pocket || pocket.high == null) return null;
   const rest = (pocket.slices || []).filter((s) => s.id !== sliceId);
   const drop = (pocket.triggerDropPct ?? 40) / 100;
   let below = pocket.high * (1 - drop);
   if (rest.length) {
     const cheapest = Math.min(...rest.map((s) => s.price).filter((p) => p != null));
-    if (Number.isFinite(cheapest)) below = Math.min(below, cheapest * 0.9);
+    if (Number.isFinite(cheapest)) below = Math.min(below, cheapest * (1 - GAP));
   }
+  const refs = [salePrice, pocket.manualSellPrice].filter((p) => p != null && Number.isFinite(Number(p)) && Number(p) > 0).map(Number);
+  const reference = refs.length ? Math.min(...refs) : null;
+  if (reference != null) below = Math.min(below, reference * (1 - GAP));
   const price = pocket.price;
-  return { below, wouldBuy: price != null && price <= below };
+  return { below, reference, wouldBuy: price != null && price <= below };
 }
 
 export function sellRequestBody({ mode, symbol, sliceId }) {

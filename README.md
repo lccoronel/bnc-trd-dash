@@ -53,7 +53,7 @@ As velas vêm da API pública da Binance, sem login. Nos futuros, se `fapi.binan
 
 ## Vender agora uma fatia do Garimpo
 
-Cada fatia aberta do Garimpo tem um botão **Vender agora**. Ele abre uma confirmação com o preço de compra, o preço desta tela, quanto entraria no caixa depois da taxa de 0,1% e o resultado. A confirmação também diz o que a regra fará depois: se o preço continuar 40% abaixo da máxima de 90 dias, o Garimpo compra uma fatia nova no próximo fechamento do dia, perto do preço de agora.
+Cada fatia aberta do Garimpo tem um botão **Vender agora**. Ele abre uma confirmação com o preço de compra, o preço desta tela, quanto entraria no caixa depois da taxa de 0,1% e o resultado. A confirmação também diz onde a próxima compra entra: depois de uma venda manual, o Garimpo só compra uma fatia nova daquela moeda se o fechamento do dia estiver pelo menos 10% abaixo do preço da venda. O cartão do bolso mostra a venda manual enquanto essa trava vale.
 
 Ao confirmar, o painel faz `POST /api/v1/commands` com a chave do painel e um id novo no `Idempotency-Key` (confirmar de novo pergunta pelo mesmo pedido, não cria outro). O bot pergunta à API a cada 15 segundos, vende só aquela fatia no preço do momento e responde; o painel acompanha com `GET /api/v1/commands/{id}` e atualiza a tela quando a venda chega. Se o bot não pegar o pedido em 10 minutos, o pedido vence e nada é vendido.
 

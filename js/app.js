@@ -778,6 +778,7 @@ function pocketCard(p) {
   } else if (p.slices.length >= p.maxSlices) {
     chips.push(chip("Fatias cheias: sem compra nova", "chip-warn", "i-info"));
   }
+  if (p.manualSellPrice != null) chips.push(chip(`Venda manual a ${formatQuotePrice(p.manualSellPrice)}`, "chip-flat", "i-check", "Depois de uma venda pelo painel, a próxima fatia só entra 10% abaixo do preço dessa venda."));
   if (p.brakeWouldBlock) chips.push(chip("Freio: bloquearia compra", "chip-warn", "i-brake", "O freio de notícias seguraria uma compra nova do Garimpo. Vendas nunca são seguradas."));
   if (p.dropPct != null && p.high != null) chips.push(chip(`${formatSignedPercent(-p.dropPct)} da máxima`, "", "i-wave", `Máxima de ${p.highWindowDays ?? 90} dias: ${formatQuotePrice(p.high)}.`));
 
@@ -864,10 +865,8 @@ function openSale(symbol, sliceId) {
   const rebuy = rebuyAfterSale(pocket, sliceId);
   els.vendaRegra.className = rebuy?.wouldBuy ? "hint warn-text" : "hint";
   els.vendaRegra.textContent = rebuy
-    ? rebuy.wouldBuy
-      ? `A regra do Garimpo não muda: o preço está abaixo de ${formatQuotePrice(rebuy.below)}, então no próximo fechamento do dia ele compra uma fatia nova, perto do preço de agora, e paga a taxa de novo.`
-      : `A regra do Garimpo não muda: a próxima compra só entra se o preço fechar o dia abaixo de ${formatQuotePrice(rebuy.below)}.`
-    : "A regra do Garimpo não muda: o bot volta a avaliar no próximo fechamento do dia.";
+    ? `Depois da venda, o Garimpo só compra uma fatia nova de ${symbol} se o preço fechar o dia abaixo de ${formatQuotePrice(rebuy.below)}, pelo menos 10% abaixo do preço da venda.`
+    : "Depois da venda, a próxima fatia só entra 10% abaixo do preço da venda.";
   els.vendaPalavraCampo.hidden = !needsConfirmWord(mode);
   els.vendaPalavra.value = "";
   els.vendaConfirmar.textContent = live ? "Vender com dinheiro real" : "Vender fatia (simulado)";
