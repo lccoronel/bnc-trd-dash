@@ -632,21 +632,20 @@ function renderKpis() {
 
   // Maré e Garimpo juntos. A linha de baixo de cada card diz quanto vem de cada um.
   const money = (v) => formatMoney(v, q, { signed: true });
-  const split = (a, b) => `Maré ${a} · Garimpo ${b}`;
-  const slices = (n) => `${formatCount(n)} ${n === 1 ? "fatia" : "fatias"}`;
   const d = sum.today;
   const tr = sum.trades;
   const op = sum.open;
-  const openDetail = op.count
-    ? op.priced
-      ? `Aberto ${money(op.pnl)} · ${split(formatCount(op.mare), slices(op.garimpo))}`
-      : `Buscando preço… · ${split(formatCount(op.mare), slices(op.garimpo))}`
-    : "Nenhuma posição nem fatia aberta";
+  // Resultado aberto em etiqueta ao lado do número: verde no lucro, vermelho no prejuízo.
+  const openChip = !op.count
+    ? null
+    : op.priced
+      ? el("span", { class: `chip chip-win ${op.pnl > 0 ? "chip-up" : op.pnl < 0 ? "chip-down" : ""}`, title: "Resultado aberto, com o preço de hoje" }, money(op.pnl))
+      : el("span", { class: "chip chip-win", title: "Buscando o preço de hoje" }, "buscando preço");
   els.kpis.replaceChildren(
     kpi("i-wave", monthName, money(mo.net), tone(mo.net), el("span", { class: "kpi-split" }, [moduleChip("Maré", mo.mare, money), moduleChip("Garimpo", mo.garimpo, money)]), null, "", `${monthTitle} Maré: trades fechados. Garimpo: fatias vendidas no mês, sem o CDI do caixa.`),
     kpi("i-clock", "Hoje", money(d.net), tone(d.net), el("span", { class: "kpi-split" }, [moduleChip("Maré", d.mare, money), moduleChip("Garimpo", d.garimpo, money)]), null, "", "Trades da Maré fechados hoje e fatias do Garimpo vendidas hoje (horário de Brasília)."),
     kpi("i-check", "Trades fechados", [formatCount(tr.count), winChip(tr.winPct)], "with-chip", el("span", { class: "kpi-split" }, [countChip("Maré", tr.mare), countChip("Garimpo", tr.garimpo)]), tr.winPct, "", "No Garimpo, cada fatia vendida conta como um trade fechado. O acerto conta os trades e as vendas que fecharam no lucro."),
-    kpi("i-entry", "Posições abertas", formatCount(op.count), "", openDetail, null, op.priced ? tone(op.pnl) : "", "No Garimpo, cada fatia comprada conta como uma posição. O resultado aberto usa o preço de hoje."),
+    kpi("i-entry", "Posições abertas", [formatCount(op.count), openChip], "with-chip", el("span", { class: "kpi-split" }, [countChip("Maré", op.mare, "posição aberta", "posições abertas"), countChip("Garimpo", op.garimpo, "fatia aberta", "fatias abertas")]), null, "", "No Garimpo, cada fatia comprada conta como uma posição. O resultado aberto usa o preço de hoje."),
     kpi("i-pulse", "Última ordem ou trade", sum.last ? formatAgo(sum.last) : "—", "", sum.last ? formatWhen(sum.last) : "Nada gravado ainda", null, "", "A mais recente entre a Maré e as compras e vendas do Garimpo."),
   );
 }
@@ -659,8 +658,8 @@ function moduleChip(name, value, money) {
 }
 
 /** Quantidade de trades de um módulo, em etiqueta neutra ("M 9"). */
-function countChip(name, count) {
-  return el("span", { class: "chip", title: `${name}: ${formatCount(count)} ${count === 1 ? "trade fechado" : "trades fechados"}` }, el("span", { class: "chip-text" }, [el("span", { class: "chip-initial" }, name[0]), ` ${formatCount(count)}`]));
+function countChip(name, count, one = "trade fechado", many = "trades fechados") {
+  return el("span", { class: "chip", title: `${name}: ${formatCount(count)} ${count === 1 ? one : many}` }, el("span", { class: "chip-text" }, [el("span", { class: "chip-initial" }, name[0]), ` ${formatCount(count)}`]));
 }
 
 /** Acerto ao lado do número: verde de 50% para cima, vermelho abaixo. */
