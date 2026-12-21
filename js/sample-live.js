@@ -16,7 +16,7 @@ const PAIRS = [
   { symbol: "ETHBRL", start: 14500, vol: 0.034, drift: 0.0004, seed: 89 },
   { symbol: "SOLBRL", start: 620, vol: 0.045, drift: -0.0006, seed: 97 },
 ];
-const PER_PAIR = 3000;
+const PER_PAIR = 300;
 const STOP = 0.25;
 const FEE = 0.001;
 
@@ -226,7 +226,9 @@ function regimeFor(sim, symbol) {
   };
 }
 
-const GARIMPO_CAPITAL = 3000;
+// Caixa comum de exemplo: a Maré e o Garimpo dividem R$ 2.000, R$ 400 por fatia.
+const CAIXA_CAPITAL = 2000;
+const GARIMPO_SLICE = 400;
 const GARIMPO_PLAN = [
   {
     symbol: "BTCBRL",
@@ -262,6 +264,8 @@ function ymd(date) {
 export function sampleGarimpo(now = new Date()) {
   const latest = [];
   const history = [];
+  const holds = [];
+  let realizedAll = 0;
   for (const plan of GARIMPO_PLAN) {
     const candles = sampleCandles(plan.symbol, "1d", now);
     const last = candles.filter((c) => c.closed).at(-1).close;
@@ -272,13 +276,13 @@ export function sampleGarimpo(now = new Date()) {
       const quantity = (cost * (1 - fee)) / price;
       return { id: `${opened.toISOString().slice(0, 10)}-1`, opened, price, quantity, cost, target: price * 2, fee: cost * fee };
     };
-    let cash = GARIMPO_CAPITAL;
+    let cash = 0;
     let realized = 0;
     let fees = 0;
     let closedSlices = 0;
     const events = [];
     for (const c of plan.closed) {
-      const slice = buy(c.ago, c.factor, GARIMPO_CAPITAL / 3);
+      const slice = buy(c.ago, c.factor, GARIMPO_SLICE);
       const soldAt = garimpoDay(now, c.soldAgo);
       const sellPrice = slice.target * 1.01;
       const value = slice.quantity * sellPrice;
@@ -293,14 +297,13 @@ export function sampleGarimpo(now = new Date()) {
     }
     const open = [];
     for (const o of plan.slices) {
-      const equityThen = cash + open.reduce((sum, s) => sum + s.cost, 0);
-      const slice = buy(o.ago, o.factor, Math.min(cash, equityThen / 3));
-      cash -= slice.cost;
+      const slice = buy(o.ago, o.factor, GARIMPO_SLICE);
       fees += slice.fee;
       open.push(slice);
       events.push({ at: slice.opened, trade: { side: "buy", slice_id: slice.id, price: slice.price.toFixed(2), quantity: slice.quantity.toFixed(8), value_quote: slice.cost.toFixed(2), fee_quote: slice.fee.toFixed(2) } });
     }
-    cash += plan.cdi;
+    // Com o caixa comum o bolso não guarda dinheiro: o que a venda rende vai para o caixa.
+    cash = 0;
     const high = last * plan.highFactor;
     const equity = cash + open.reduce((sum, s) => sum + s.quantity * last, 0);
     const base = (at, action, trades) => ({
@@ -312,7 +315,9 @@ export function sampleGarimpo(now = new Date()) {
       data: {
         action,
         candle_open: at.toISOString(),
-        capital_quote: GARIMPO_CAPITAL.toFixed(2),
+        capital_quote: "0",
+        shared_cash: true,
+        slice_quote: GARIMPO_SLICE.toFixed(2),
         trigger_drop_pct: "40",
         target_pct: "100",
         max_slices: 3,
@@ -333,7 +338,7 @@ export function sampleGarimpo(now = new Date()) {
         cash_quote: cash.toFixed(2),
         equity_quote: equity.toFixed(2),
         realized_pnl_quote: realized.toFixed(2),
-        cdi_total_quote: plan.cdi.toFixed(2),
+        cdi_total_quote: "0",
         fees_quote: fees.toFixed(2),
         closed_slices: closedSlices,
         brake_would_block: false,
@@ -349,10 +354,12 @@ export function sampleGarimpo(now = new Date()) {
       },
     });
     for (const e of events) history.push(base(e.at, "trade", [e.trade]));
+    holds.push(...open.map((s) => ({ module: "garimpo", symbol: plan.symbol, ref: s.id, cost_quote: s.cost.toFixed(2), at: s.opened.toISOString() })));
+    realizedAll += realized;
   }
   history.push(...latest);
   history.sort((a, b) => b.occurred_at.localeCompare(a.occurred_at) || (a.id < b.id ? 1 : -1));
-  return { signals: latest, timeline: history };
+  return { signals: latest, timeline: history, holds, realized: realizedAll };
 }
 
 /** Visão geral e linha do tempo de exemplo, no formato das rotas novas. */
@@ -460,6 +467,36 @@ export function sampleLive(now = new Date()) {
 
   const garimpo = sampleGarimpo(now);
   signals.push(...garimpo.signals);
+  // Caixa comum: o que está aberto nos dois módulos sai dos R$ 2.000.
+  const mareHolds = sims
+    .filter((s) => s.position)
+    .map((s) => ({ module: "mare", symbol: s.symbol, cost_quote: (s.position.qty * s.position.price).toFixed(2), at: new Date(s.position.at * 1000).toISOString() }));
+  const holds = [...mareHolds, ...garimpo.holds];
+  const sum = (list) => list.reduce((t, h) => t + Number(h.cost_quote), 0);
+  const invested = sum(holds);
+  signals.push({
+    id: "exemplo-caixa-1",
+    kind: "caixa",
+    occurred_at: new Date(now.getTime() - 40 * 60 * 1000).toISOString(),
+    symbol: "",
+    mode: "dry_run",
+    data: {
+      event: "skip",
+      capital_quote: CAIXA_CAPITAL.toFixed(2),
+      cash_quote: (CAIXA_CAPITAL - invested).toFixed(2),
+      invested_quote: invested.toFixed(2),
+      mare_invested_quote: sum(mareHolds).toFixed(2),
+      garimpo_invested_quote: sum(garimpo.holds).toFixed(2),
+      realized_pnl_quote: garimpo.realized.toFixed(2),
+      cdi_total_quote: "0.84",
+      mare_order_quote: PER_PAIR.toFixed(2),
+      garimpo_slice_quote: GARIMPO_SLICE.toFixed(2),
+      skipped_count: 1,
+      last_skip: { at: new Date(now.getTime() - 40 * 60 * 1000).toISOString(), module: "garimpo", symbol: "ETHBRL", needed_quote: GARIMPO_SLICE.toFixed(2), cash_quote: "200.00" },
+      holds,
+      note: "Exemplo de compra pulada por falta de caixa",
+    },
+  });
 
   const overview = {
     example: true,

@@ -1,6 +1,6 @@
 # Painel de operações
 
-Site estático que mostra em tempo real o que o bot está fazendo na Binance: se está no ar, posições, resultado, gráficos e trades. A página lê a API no navegador e não guarda histórico. A única escrita é o botão **Vender agora** do Garimpo, que deixa um pedido na API com a chave do painel, digitada por você (veja abaixo). O painel não tem o token de gravação do bot.
+Site estático que mostra em tempo real o que o bot está fazendo na Binance: se está no ar, posições, resultado, gráficos e trades. A página lê a API no navegador e não guarda histórico. As únicas escritas são os botões **Vender agora** e **Trocar valor**, que deixam um pedido na API com a chave do painel, digitada por você (veja abaixo). O painel não tem o token de gravação do bot.
 
 A API publicada é [bnc-trd-api](https://github.com/lccoronel/bnc-trd-api), em `https://bnc-trd-api.vercel.app`. O formato dos eventos está no contrato do bot, em [docs/api-relatorio.md](https://github.com/lccoronel/bnc-trd/blob/cursor/report-dashboard-events-152a/docs/api-relatorio.md) (pull request [bnc-trd#3](https://github.com/lccoronel/bnc-trd/pull/3)).
 
@@ -43,12 +43,17 @@ Tudo se atualiza sozinho a cada 15 segundos (o contador fica no topo; a busca pa
 - **Avisos:** bot parado, posição que talvez não exista mais (o bot reiniciou depois da entrada ou não negocia mais o par), freio de notícias bloqueando ou só registrando, erro de rede e modo compatível.
 - **Números do topo:** resultado fechado, resultado de hoje (Brasília), trades com a taxa de acerto, posições abertas com o resultado aberto e a última ordem ou trade.
 - **Pares (Maré):** um cartão por par: preço e variação do dia, estado do mercado (alta, lateral, queda), freio de notícias, posição aberta com entrada, stop, quantidade e resultado aberto, onde o último fechamento diário está em relação à média longa e à banda de 2%, resultado fechado do par. O CDI do dinheiro parado só aparece quando for rendimento de verdade (sinal com `simulated: false`); enquanto o bot só simula, fica escondido. Onde o bot ainda não manda o dado, o cartão diz "aguardando o bot".
+- **Caixa comum:** quando o bot manda o sinal `caixa` (a Maré e o Garimpo dividindo um dinheiro só no simulado), uma seção logo abaixo do resumo mostra quanto está livre (com a barra do quanto do caixa ainda está livre), quanto está aplicado na Maré e no Garimpo, o valor fixo de cada compra da Maré e de cada fatia do Garimpo, a última compra pulada por falta de caixa e o resultado que já voltou ao caixa. Sem o sinal, a seção fica escondida. Com o caixa comum, o cartão de cada moeda do Garimpo mostra o valor por fatia no lugar do capital do bolso, e o percentual de cima é o das fatias abertas sobre o que elas custaram.
 - **Garimpo:** o módulo de quedas, separado da Maré, com dinheiro e posições próprios. Mostra o total dos bolsos, o resultado com as fatias a preço de hoje, o lucro já vendido (com as taxas); o CDI do caixa fica escondido enquanto for só simulado, e os bolsos e o resultado aparecem sem ele; um cartão por moeda com cada fatia aberta (preço de compra, alvo de +100%, valor de hoje, dias aberta e quanto falta para o alvo) e o preço abaixo do qual entra a próxima compra; e a lista de compras e vendas. Enquanto o bot não mandar o Garimpo, a seção diz que está aguardando.
 - **Gráfico de preço** (5 min, 1 h, 4 h e 1 dia) com a média longa do plano (BTC e ETH 100 dias, SOL 200 dias), a banda de compra e venda, entradas e saídas marcadas, e linhas de entrada e stop da posição aberta. No diário a média e a banda são linhas; nos intervalos menores aparecem como linhas fixas do último fechamento diário. Um sinal `regime` com `strategy_ma_period` ou `band_pct` troca o período e a banda.
 - **Resultado acumulado** e **resultado por dia**, **por motivo de saída** e **por par**.
 - **Tabela de trades** ordenável por data, par, resultado, percentual e duração, com filtro por par.
 
 As velas vêm da API pública da Binance, sem login. Nos futuros, se `fapi.binance.com` não responder, o gráfico usa as velas do spot do mesmo par e avisa na legenda.
+
+## Trocar o valor de cada compra
+
+No caixa comum, cada card de valor (**Cada compra da Maré** e **Cada fatia do Garimpo**) tem um botão **Trocar valor**. Ele abre uma janela para digitar o valor novo, em reais (de R$ 10 até o valor do caixa), e deixa um pedido `order_size` na API com a mesma chave do painel do Vender agora. O bot troca o valor em até 15 segundos: vale das próximas compras em diante, e o que já está aberto fica como está. Se o caixa não tiver o valor inteiro na hora de uma compra, ela é pulada e aparece na seção do caixa.
 
 ## Vender agora uma fatia do Garimpo
 

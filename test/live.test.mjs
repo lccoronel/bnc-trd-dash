@@ -11,6 +11,7 @@ import {
   fetchOverview,
   fetchTimeline,
   garimpoPocket,
+  caixaState,
   garimpoPockets,
   garimpoTotals,
   garimpoTrades,
@@ -452,13 +453,20 @@ describe("Garimpo", () => {
     assert.equal(garimpoPockets([withRef.signal || withRef], {}, T0)[0].manualSellPrice, 8160);
   });
 
-  test("exemplo: BTC e ETH com bolso próprio, SOL sem Garimpo, histórico fora da linha do tempo padrão", async () => {
+  test("exemplo: BTC e ETH no caixa comum, SOL sem Garimpo, histórico fora da linha do tempo padrão", async () => {
     const sample = sampleLive(T0);
     const ov = normalizeOverview(sample.overview);
     const pockets = garimpoPockets(ov.signals, {}, T0);
     assert.deepEqual(pockets.map((p) => p.symbol), ["BTCBRL", "ETHBRL"]);
+    const caixa = caixaState(ov.signals);
+    assert.equal(caixa.capital, 2000);
+    assert.equal(caixa.garimpoSlice, 400);
+    assert.ok(Math.abs(caixa.cash + caixa.invested - 2000) < 0.01);
     for (const p of pockets) {
-      assert.equal(p.capital, 3000);
+      assert.equal(p.capital, 0);
+      assert.equal(p.shared, true);
+      assert.equal(p.sliceQuote, 400);
+      assert.ok(p.slices.every((s) => s.cost === 400));
       assert.ok(p.slices.length >= 1 && p.slices.length <= 3);
       assert.ok(Math.abs(p.equity - Number(sample.overview.signals.find((s) => s.kind === "garimpo" && s.symbol === p.symbol).data.equity_quote)) < 0.01);
     }
@@ -574,5 +582,58 @@ describe("sinal da Maré depois da venda manual", () => {
     assert.equal(mare?.symbol, "BTCBRL");
     assert.equal(mare.data.await_cross, true);
     assert.equal(mare.data.action, "manual_sell");
+  });
+});
+
+describe("caixa comum", () => {
+  const sig = (at, data) => normalizeTimelineItem({ kind: "caixa", id: `caixa-${at}`, occurred_at: at, symbol: "", mode: "dry_run", data }).signal;
+  const base = {
+    event: "buy", capital_quote: "2000", cash_quote: "1200", invested_quote: "800", mare_invested_quote: "300",
+    garimpo_invested_quote: "500", realized_pnl_quote: "-12.5", cdi_total_quote: "0.4", mare_order_quote: "300",
+    garimpo_slice_quote: "400", skipped_count: 2,
+    last_skip: { at: "2026-12-22T00:00:12Z", module: "garimpo", symbol: "ETHBRL", needed_quote: "400", cash_quote: "200" },
+    holds: [
+      { module: "mare", symbol: "BTCBRL", cost_quote: "300" },
+      { module: "garimpo", symbol: "BTCBRL", ref: "2026-12-15-1", cost_quote: "400" },
+      { module: "garimpo", symbol: "ETHBRL", ref: "x", cost_quote: "100" },
+    ],
+  };
+
+  test("lê o último caixa: dinheiro livre, aplicado por módulo, valores de compra e o último pulo", () => {
+    const older = sig("2026-12-21T22:00:00Z", { ...base, cash_quote: "2000" });
+    const c = caixaState([older, sig("2026-12-22T00:00:12Z", base)]);
+    assert.equal(c.capital, 2000);
+    assert.equal(c.cash, 1200);
+    assert.equal(c.mareInvested, 300);
+    assert.equal(c.garimpoInvested, 500);
+    assert.equal(c.mareOrder, 300);
+    assert.equal(c.garimpoSlice, 400);
+    assert.equal(c.realized, -12.5);
+    assert.equal(c.mareCount, 1);
+    assert.equal(c.garimpoCount, 2);
+    assert.equal(c.skipped, 2);
+    assert.deepEqual([c.lastSkip.module, c.lastSkip.symbol, c.lastSkip.needed, c.lastSkip.cash], ["garimpo", "ETHBRL", 400, 200]);
+  });
+
+  test("sem sinal do caixa, ou sem valor, não há caixa comum", () => {
+    assert.equal(caixaState([]), null);
+    assert.equal(caixaState([sig("2026-12-22T00:00:12Z", { ...base, capital_quote: "0" })]), null);
+  });
+
+  test("bolso no caixa comum: resultado é o das fatias abertas, não de um capital próprio", () => {
+    const g = normalizeTimelineItem({
+      kind: "garimpo", id: "g", occurred_at: "2026-12-22T00:00:00Z", symbol: "BTCBRL", mode: "dry_run",
+      data: {
+        action: "hold", price: "300000", capital_quote: "0", cash_quote: "0", shared_cash: true, slice_quote: "400", max_slices: 3,
+        slices: [{ id: "2026-12-15-1", opened_at: "2026-12-15T23:59:59Z", price: "256652", quantity: "0.0015569720867166434", cost_quote: "400" }],
+      },
+    }).signal;
+    const [p] = garimpoPockets([g], { BTCBRL: 300000 });
+    assert.equal(p.shared, true);
+    assert.equal(p.sliceQuote, 400);
+    assert.equal(p.cash, 0);
+    assert.ok(Math.abs(p.equity - 0.0015569720867166434 * 300000) < 1e-6);
+    assert.ok(Math.abs(p.result - (p.equity - 400)) < 1e-6);
+    assert.ok(p.resultPct > 16 && p.resultPct < 17);
   });
 });

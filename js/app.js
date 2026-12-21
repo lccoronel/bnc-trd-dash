@@ -25,6 +25,7 @@ import {
   STALE_TEXT,
   assetOf,
   brakeState,
+  caixaState,
   fetchOverview,
   fetchTimeline,
   garimpoPockets,
@@ -43,11 +44,14 @@ import { sampleCandles, sampleLive } from "./sample-live.js";
 import {
   LIVE_CONFIRM_WORD,
   MARE_SELL,
+  MIN_ORDER_QUOTE,
+  checkOrderSize,
   commandStatusText,
   estimateManualSale,
   estimateMareSale,
   needsConfirmWord,
   newCommandId,
+  postOrderSizeCommand,
   postSellCommand,
   readCommandKey,
   rebuyAfterSale,
@@ -109,6 +113,22 @@ const els = {
   vendaConfirmar: $("#venda-confirmar"),
   vendaFechar: $("#venda-fechar"),
   vendaEsquecerChave: $("#venda-esquecer-chave"),
+  secaoCaixa: $("#secao-caixa"),
+  caixaResumo: $("#caixa-resumo"),
+  caixaNota: $("#caixa-nota"),
+  garimpoDica: $("#garimpo-dica"),
+  valor: $("#valor-compra"),
+  valorTitulo: $("#valor-titulo"),
+  valorResumo: $("#valor-resumo"),
+  valorCampo: $("#valor-campo"),
+  valorAjuda: $("#valor-ajuda"),
+  valorChaveCampo: $("#valor-chave-campo"),
+  valorChave: $("#valor-chave"),
+  valorLembrar: $("#valor-lembrar"),
+  valorEstado: $("#valor-estado"),
+  valorErro: $("#valor-erro"),
+  valorConfirmar: $("#valor-confirmar"),
+  valorFechar: $("#valor-fechar"),
 };
 
 const state = {
@@ -138,6 +158,7 @@ const state = {
   controller: null,
   pockets: [], // bolsos do Garimpo como estão na tela, para o botão de venda
   sale: null, // venda manual aberta no diálogo: { id, symbol, sliceId, mode, sent, done, controller }
+  size: null, // troca do valor de compra aberta no diálogo: { id, module, value, mode, sent, done, controller }
 };
 
 const charts = { lib: null, price: null, equity: null, days: null };
@@ -175,6 +196,19 @@ function boot() {
     renderSaleKey();
   });
   els.venda.addEventListener("close", closeSale);
+  els.caixaResumo.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-order-size]");
+    if (button) openOrderSize(button.dataset.orderSize);
+  });
+  els.valorConfirmar.addEventListener("click", confirmOrderSize);
+  els.valorFechar.addEventListener("click", () => els.valor.close());
+  els.valor.addEventListener("close", closeOrderSize);
+  els.valorCampo.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      confirmOrderSize();
+    }
+  });
   els.tabela.querySelector("thead").addEventListener("click", (event) => {
     const button = event.target.closest("button[data-sort]");
     if (!button) return;
@@ -502,6 +536,7 @@ function renderAll() {
   renderStatus();
   renderNotices();
   renderKpis();
+  renderCaixa();
   renderPairs();
   renderGarimpo();
   renderChartTabs();
@@ -870,12 +905,13 @@ function renderGarimpo() {
 
 function pocketCard(p) {
   const q = quoteOf(p.symbol);
+  const subtitle = p.shared ? `Garimpo · ${p.sliceQuote != null ? `${formatMoney(p.sliceQuote, q)} por fatia` : "caixa comum"}` : `Garimpo · começou com ${formatMoney(p.capital, q)}`;
   const head = el("div", { class: "pair-head" }, [
     coinBadge(p.symbol),
-    el("span", { class: "pair-name" }, [el("strong", {}, p.symbol), el("span", {}, `Garimpo · começou com ${formatMoney(p.capital, q)}`)]),
-    el("span", { class: "pair-price" }, [
+    el("span", { class: "pair-name" }, [el("strong", {}, p.symbol), el("span", {}, subtitle)]),
+    el("span", { class: "pair-price", title: p.shared ? "Valor das fatias abertas pelo preço de hoje e quanto isso é sobre o que elas custaram." : null }, [
       el("strong", {}, formatMoney(p.equity, q)),
-      el("span", { class: tone(p.result) }, p.resultPct != null ? `${formatSignedPercent(p.resultPct)} no bolso` : ""),
+      el("span", { class: tone(p.result) }, p.resultPct != null ? `${formatSignedPercent(p.resultPct)} ${p.shared ? "nas fatias" : "no bolso"}` : ""),
     ]),
   ]);
 
@@ -909,7 +945,9 @@ function pocketCard(p) {
   }
   blocks.push(
     el("div", { class: "pair-block" }, [
-      el("div", { class: "pair-block-title" }, [svg("i-coins"), "Caixa do bolso", el("span", { class: "right" }, formatMoney(p.cash, q))]),
+      p.shared
+        ? el("div", { class: "pair-block-title" }, [svg("i-coins"), "Dinheiro", el("span", { class: "right" }, "caixa comum")])
+        : el("div", { class: "pair-block-title" }, [svg("i-coins"), "Caixa do bolso", el("span", { class: "right" }, formatMoney(p.cash, q))]),
       el("span", { class: "faint" }, `Lucro vendido ${formatMoney(p.realized, q, { signed: true })}${GARIMPO_CDI_REAL ? ` · CDI ${formatMoney(p.cdi, q, { signed: true })}` : ""} · taxas ${formatMoney(p.fees, q)}${p.at ? ` · atualizado ${formatAgo(p.at)}` : ""}`),
     ]),
   );
@@ -1007,6 +1045,157 @@ function garimpoRows(trades, pockets) {
       ].filter(Boolean).join(" · "),
     };
   });
+}
+
+/* ---------- caixa comum da Maré e do Garimpo ---------- */
+
+const MODULE_NAMES = { mare: "Maré", garimpo: "Garimpo" };
+
+function currentCaixa() {
+  const ov = state.overview;
+  return ov && !state.legacy ? caixaState(ov.signals) : null;
+}
+
+function renderCaixa() {
+  const c = currentCaixa();
+  els.secaoCaixa.hidden = !c;
+  const pockets = state.overview && !state.legacy ? shownPockets(state.overview.signals) : [];
+  const slice = c?.garimpoSlice ?? pockets.find((p) => p.sliceQuote != null)?.sliceQuote;
+  els.garimpoDica.textContent = c || slice != null
+    ? `Módulo de quedas, com fatias separadas da Maré e dinheiro do caixa comum. Compra uma fatia de ${slice != null ? formatMoney(slice, "BRL") : "valor fixo"} quando o preço fica 40% abaixo da máxima de 90 dias (até 3 fatias) e vende cada fatia quando ela dobra (+100%). Só no simulado.`
+    : "Módulo de quedas, com dinheiro próprio e separado da Maré. Compra 1/3 do bolso quando o preço fica 40% abaixo da máxima de 90 dias (até 3 fatias) e vende cada fatia quando ela dobra (+100%). Só no simulado.";
+  if (!c) {
+    els.caixaResumo.replaceChildren();
+    els.caixaNota.textContent = "";
+    return;
+  }
+  const q = "BRL";
+  const free = Math.max(0, Math.min(100, (c.cash / c.capital) * 100));
+  const count = (n, one, many) => `${formatCount(n)} ${n === 1 ? one : many}`;
+  const sizeButton = (module) =>
+    el("button", { type: "button", class: "button button-ghost button-small", "data-order-size": module, disabled: state.example ? "" : null, title: state.example ? "Só funciona com a API de verdade." : null }, "Trocar valor");
+  els.caixaResumo.replaceChildren(
+    kpi("i-coins", "Livre agora", formatMoney(c.cash, q), c.cash < 0 ? "loss" : "", `de ${formatMoney(c.capital, q)} no caixa`, free, "", "Dinheiro que ainda pode comprar. A barra mostra quanto do caixa está livre."),
+    kpi("i-wave", "Na Maré", formatMoney(c.mareInvested, q), "", c.mareCount ? count(c.mareCount, "posição aberta", "posições abertas") : "Nenhuma posição aberta", null, "", "Quanto custaram as posições abertas da Maré."),
+    kpi("i-entry", "No Garimpo", formatMoney(c.garimpoInvested, q), "", c.garimpoCount ? count(c.garimpoCount, "fatia aberta", "fatias abertas") : "Nenhuma fatia aberta", null, "", "Quanto custaram as fatias abertas do Garimpo."),
+    kpi("i-check", "Cada compra da Maré", c.mareOrder != null ? formatMoney(c.mareOrder, q) : "—", "", sizeButton("mare"), null, "", "Valor fixo de cada compra nova da Maré. O que já está aberto fica como está."),
+    kpi("i-check", "Cada fatia do Garimpo", c.garimpoSlice != null ? formatMoney(c.garimpoSlice, q) : "—", "", sizeButton("garimpo"), null, "", "Valor fixo de cada fatia nova do Garimpo. O que já está aberto fica como está."),
+  );
+  const parts = [];
+  if (c.lastSkip?.needed != null) {
+    parts.push(`Última compra pulada: ${MODULE_NAMES[c.lastSkip.module] || c.lastSkip.module} ${c.lastSkip.symbol} precisava de ${formatMoney(c.lastSkip.needed, q)} e o caixa tinha ${formatMoney(c.lastSkip.cash ?? 0, q)}${c.lastSkip.at ? ` (${formatAgo(c.lastSkip.at)})` : ""}.`);
+    if (c.skipped > 1) parts.push(`${formatCount(c.skipped)} compras puladas no total.`);
+  } else {
+    parts.push("Nenhuma compra foi pulada por falta de caixa.");
+  }
+  parts.push(`Resultado que já voltou ao caixa: ${formatMoney(c.realized, q, { signed: true })}.`);
+  if (c.at) parts.push(`Atualizado ${formatAgo(c.at)}.`);
+  els.caixaNota.textContent = parts.join(" ");
+}
+
+function openOrderSize(module) {
+  const c = currentCaixa();
+  if (!c || !MODULE_NAMES[module]) return;
+  const mode = c.mode || state.overview?.mode || "dry_run";
+  const now = module === "mare" ? c.mareOrder : c.garimpoSlice;
+  if (state.size?.module !== module || state.size?.done) {
+    state.size = { id: newCommandId(), module, value: null, mode, sent: false, done: false, controller: null };
+  }
+  const what = module === "mare" ? "cada compra da Maré" : "cada fatia do Garimpo";
+  els.valorTitulo.textContent = `Trocar o valor de ${what}`;
+  els.valorResumo.textContent = `Hoje ${what} é de ${now != null ? formatMoney(now, "BRL") : "—"}. O valor novo vale das próximas compras em diante; o que já está aberto fica como está. Se o caixa não tiver o valor inteiro, a compra é pulada.`;
+  els.valorAjuda.textContent = `De ${formatMoney(MIN_ORDER_QUOTE, "BRL")} até ${formatMoney(c.capital, "BRL")}, o valor do caixa comum.`;
+  els.valorCampo.value = state.size.value != null ? String(state.size.value).replace(".", ",") : now != null ? String(now).replace(".", ",") : "";
+  els.valorConfirmar.disabled = state.example;
+  els.valorFechar.textContent = "Cancelar";
+  setSizeError(state.example ? "Estes são dados de exemplo: a troca só funciona com a API de verdade." : "");
+  els.valorEstado.textContent = state.size.sent ? "Este pedido já foi enviado. Confirmar de novo só pergunta pelo mesmo pedido." : "";
+  const saved = readCommandKey();
+  els.valorChaveCampo.hidden = Boolean(saved);
+  els.valor.showModal();
+  els.valorCampo.select();
+}
+
+function setSizeError(message) {
+  els.valorErro.textContent = message;
+  els.valorErro.hidden = !message;
+}
+
+async function confirmOrderSize() {
+  const size = state.size;
+  const c = currentCaixa();
+  if (!size || size.done || state.example || !c) return;
+  setSizeError("");
+  const checked = checkOrderSize(els.valorCampo.value, c.capital);
+  if (checked.error) {
+    setSizeError(checked.error);
+    els.valorCampo.focus();
+    return;
+  }
+  // Outro valor depois de enviado vira outro pedido; o mesmo valor repete o mesmo pedido.
+  if (size.sent && size.value !== checked.value) {
+    Object.assign(size, { id: newCommandId(), sent: false });
+  }
+  size.value = checked.value;
+  const key = readCommandKey() || els.valorChave.value.trim();
+  if (!key) {
+    setSizeError("Digite a chave do painel.");
+    els.valorChave.focus();
+    return;
+  }
+  size.controller?.abort();
+  const controller = new AbortController();
+  size.controller = controller;
+  els.valorConfirmar.disabled = true;
+  els.valorEstado.textContent = "Enviando o pedido…";
+  try {
+    const sent = await postOrderSizeCommand(state.apiBaseUrl, key, { id: size.id, mode: size.mode, module: size.module, value: size.value }, { signal: controller.signal });
+    size.sent = true;
+    if (!readCommandKey() && els.valorLembrar.checked) writeCommandKey(key);
+    els.valorEstado.textContent = commandStatusText(sent);
+    const final = await waitForCommand(state.apiBaseUrl, key, size.id, {
+      signal: controller.signal,
+      onUpdate: (cmd) => (els.valorEstado.textContent = commandStatusText(cmd)),
+    });
+    finishOrderSize(size, final);
+  } catch (error) {
+    if (error?.name === "AbortError") return;
+    if (error?.status === 401) {
+      writeCommandKey("");
+      els.valorChaveCampo.hidden = false;
+    }
+    setSizeError(error?.message || "Não deu para enviar o pedido.");
+    els.valorEstado.textContent = size.sent ? "O pedido pode estar na API. Confirmar de novo só pergunta pelo mesmo pedido." : "";
+    els.valorConfirmar.disabled = false;
+  }
+}
+
+function finishOrderSize(size, command) {
+  if (!command || !["done", "failed", "expired"].includes(command.status)) {
+    els.valorEstado.textContent = "O bot ainda não respondeu. A tela mostra o valor novo quando ele trocar.";
+    els.valorConfirmar.disabled = false;
+    return;
+  }
+  size.done = true;
+  els.valorFechar.textContent = "Fechar";
+  if (command.status === "done") {
+    const what = size.module === "mare" ? "Cada compra nova da Maré" : "Cada fatia nova do Garimpo";
+    els.valorEstado.textContent = `Pronto. ${what} passa a ser de ${formatMoney(command.result?.value ?? size.value, "BRL")}.`;
+  } else {
+    els.valorEstado.textContent = commandStatusText(command);
+  }
+  poll(true);
+}
+
+function closeOrderSize() {
+  const size = state.size;
+  if (!size) return;
+  // Fechar o diálogo só para de esperar aqui: o pedido enviado continua na API.
+  size.controller?.abort();
+  size.controller = null;
+  if (size.done) state.size = null;
+  els.valorChave.value = "";
+  setSizeError("");
 }
 
 /* ---------- venda manual de uma fatia do Garimpo ---------- */

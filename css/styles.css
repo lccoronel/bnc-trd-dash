@@ -275,3 +275,5 @@ table.tx { min-width: 860px; }
 #mare-transacoes, #garimpo-transacoes { margin-top: 4px; }
 .pair-block-title .chip.right { font-family: inherit; font-size: 0.68rem; padding: 2px 8px; }
 .pair-block > .button-small { margin-top: 6px; }
+.kpi-detail .button-small { margin-top: 4px; }
+#caixa-nota { margin-top: 10px; }

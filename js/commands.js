@@ -14,6 +14,9 @@ export const COMMAND_KEY_STORAGE = "bnc-trd-dash.commandKey";
 export const COMMANDS_PATH = "/api/v1/commands";
 export const GARIMPO_SELL = "garimpo_sell";
 export const MARE_SELL = "mare_sell";
+export const ORDER_SIZE = "order_size";
+/** Menor valor de compra que a API aceita (o mínimo da Binance nos pares em reais). */
+export const MIN_ORDER_QUOTE = 10;
 /** Taxa por lado que o bot usa no Garimpo (0,1%). */
 export const GARIMPO_FEE_RATE = 0.001;
 /** No ao vivo, o dono digita esta palavra para confirmar. */
@@ -96,6 +99,25 @@ export function sellRequestBody({ kind = GARIMPO_SELL, mode, symbol, sliceId }) 
   return { kind: GARIMPO_SELL, mode, symbol, slice_id: sliceId, confirm: true };
 }
 
+/** Pedido que troca o valor de cada compra nova de um módulo (mare ou garimpo). */
+export function orderSizeRequestBody({ mode, module, value }) {
+  return { kind: ORDER_SIZE, mode, module, value_quote: Math.round(Number(value) * 100) / 100, confirm: true };
+}
+
+/**
+ * Confere o valor digitado. Devolve o número ou uma mensagem de erro.
+ * `max` é o valor do caixa comum.
+ */
+export function checkOrderSize(raw, max) {
+  const t = String(raw ?? "").trim().replace(/^R\$\s*/i, "");
+  // "1.250,50" (jeito brasileiro) ou "1250.5" (campo numérico do navegador).
+  const value = Number(t.includes(",") ? t.replace(/\./g, "").replace(",", ".") : t);
+  if (!t || !Number.isFinite(value)) return { error: "Digite um valor em reais." };
+  if (value < MIN_ORDER_QUOTE) return { error: `O mínimo é R$ ${MIN_ORDER_QUOTE},00.` };
+  if (max != null && value > max) return { error: "O valor passa do caixa comum." };
+  return { value: Math.round(value * 100) / 100 };
+}
+
 /** Id do pedido: vai no Idempotency-Key, então reenviar não cria outro. */
 export function newCommandId(cryptoImpl = globalThis.crypto) {
   if (cryptoImpl?.randomUUID) return `cmd-${cryptoImpl.randomUUID()}`;
@@ -119,6 +141,8 @@ export function normalizeCommand(raw) {
     kind: String(c.kind ?? ""),
     symbol: String(c.symbol ?? ""),
     sliceId: String(c.slice_id ?? ""),
+    module: String(c.module ?? ""),
+    valueQuote: n(c.value_quote),
     mode: String(c.mode ?? ""),
     status: String(c.status ?? ""),
     expiresAt: c.expires_at ? new Date(c.expires_at) : null,
@@ -137,7 +161,7 @@ export function normalizeCommand(raw) {
 
 function httpMessage(status, body) {
   if (status === 401) return "A chave do painel não confere. Confira a chave e tente de novo.";
-  if (status === 409) return "Já existe um pedido de venda esperando o bot para isto.";
+  if (status === 409) return /^Já existe/.test(body?.error || "") ? body.error : "Já existe um pedido esperando o bot para isto.";
   if (status === 503) return "A API ainda não aceita pedidos do painel (falta a chave COMMAND_TOKEN na Vercel).";
   if (status === 404) return "A API publicada ainda não tem os pedidos do painel.";
   const fromApi = body && typeof body.error === "string" ? body.error : "";
@@ -172,6 +196,22 @@ export async function postSellCommand(baseUrl, key, { id, kind, mode, symbol, sl
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", "Idempotency-Key": id },
     body: JSON.stringify(sellRequestBody({ kind, mode, symbol, sliceId })),
+    signal,
+  });
+  if (!resp.ok) throw new CommandError(httpMessage(resp.status, body), resp.status);
+  const command = normalizeCommand(body);
+  if (!command?.id) throw new CommandError("A API respondeu sem o pedido.");
+  return command;
+}
+
+/** Deixa na API a troca do valor de compra. Mesmo `id`, mesmo pedido. */
+export async function postOrderSizeCommand(baseUrl, key, { id, mode, module, value }, { fetchImpl = fetch, signal } = {}) {
+  const token = String(key || "").trim();
+  if (!token) throw new CommandError("Falta a chave do painel.");
+  const { resp, body } = await call(fetchImpl, commandsUrl(baseUrl), {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", "Idempotency-Key": id },
+    body: JSON.stringify(orderSizeRequestBody({ mode, module, value })),
     signal,
   });
   if (!resp.ok) throw new CommandError(httpMessage(resp.status, body), resp.status);
@@ -230,13 +270,16 @@ export function commandStatusText(command) {
     case "pending":
       return "Pedido na API. O bot pergunta a cada 15 segundos.";
     case "running":
-      return "O bot pegou o pedido e está vendendo.";
+      return command.kind === ORDER_SIZE ? "O bot pegou o pedido e está trocando o valor." : "O bot pegou o pedido e está vendendo.";
     case "done":
-      return command.kind === MARE_SELL ? "Posição vendida." : "Fatia vendida.";
+      return command.kind === ORDER_SIZE ? "Valor trocado." : command.kind === MARE_SELL ? "Posição vendida." : "Fatia vendida.";
     case "failed":
+      if (command.kind === ORDER_SIZE) return command.result?.detail ? `O bot não trocou o valor: ${command.result.detail}.` : "O bot não trocou o valor.";
       return command.result?.detail ? `O bot não vendeu: ${command.result.detail}.` : "O bot não vendeu.";
     case "expired":
-      return "O bot não pegou o pedido em 10 minutos, então nada foi vendido. Confira se o bot está no ar.";
+      return command.kind === ORDER_SIZE
+        ? "O bot não pegou o pedido em 10 minutos, então o valor não mudou. Confira se o bot está no ar."
+        : "O bot não pegou o pedido em 10 minutos, então nada foi vendido. Confira se o bot está no ar.";
     default:
       return "Esperando a resposta do bot.";
   }

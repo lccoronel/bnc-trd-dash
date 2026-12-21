@@ -26,9 +26,10 @@ export const LIVE_ENDPOINTS = {
   timeline: "/api/v1/timeline",
 };
 
-export const SIGNAL_KINDS = ["regime", "news_brake", "cdi", "garimpo", "mare"];
+export const SIGNAL_KINDS = ["regime", "news_brake", "cdi", "garimpo", "mare", "caixa"];
 /** O Garimpo fica fora da linha do tempo padrão da API; o painel pede à parte. */
 export const GARIMPO_KIND = "garimpo";
+export const CAIXA_KIND = "caixa";
 export const EVENT_KINDS = ["order", "trade"];
 export const TIMELINE_LIMIT = 200;
 export const MAX_TIMELINE_ITEMS = 1000;
@@ -534,6 +535,10 @@ export function garimpoPocket(signal, price = null, now = new Date()) {
     .sort((a, b) => (a.openedAt?.getTime() ?? 0) - (b.openedAt?.getTime() ?? 0));
   const held = slices.reduce((sum, s) => sum + (s.value ?? s.cost), 0);
   const equity = mark != null ? cash + held : num(d.equity_quote) ?? cash;
+  // Com o caixa comum o bolso não tem dinheiro próprio: o resultado é o das fatias abertas.
+  const shared = d.shared_cash === true;
+  const openCost = slices.reduce((sum, s) => sum + s.cost, 0);
+  const base = shared ? openCost : capital;
   const buyBelow = num(d.buy_below);
   const maxSlices = num(d.max_slices) ?? 3;
   return {
@@ -558,14 +563,68 @@ export function garimpoPocket(signal, price = null, now = new Date()) {
     capital,
     cash,
     equity,
-    result: equity - capital,
-    resultPct: capital ? ((equity - capital) / capital) * 100 : null,
+    shared,
+    sliceQuote: num(d.slice_quote),
+    openCost,
+    result: equity - base,
+    resultPct: base ? ((equity - base) / base) * 100 : null,
     realized: num(d.realized_pnl_quote) ?? 0,
     cdi: num(d.cdi_total_quote) ?? 0,
     fees: num(d.fees_quote) ?? 0,
     closedSlices: num(d.closed_slices) ?? 0,
     brakeWouldBlock: d.brake_would_block === true,
     slices,
+  };
+}
+
+/**
+ * Caixa comum que a Maré e o Garimpo dividem, do último sinal `caixa`. Nulo
+ * quando o bot não manda o caixa (caixa comum desligado ou bot antigo).
+ */
+export function caixaState(signals) {
+  let latest = null;
+  for (const s of signals || []) {
+    if (s?.kind !== CAIXA_KIND) continue;
+    if (!latest || (s.occurredAt?.getTime() ?? 0) > (latest.occurredAt?.getTime() ?? 0)) latest = s;
+  }
+  if (!latest) return null;
+  const d = latest.data || {};
+  const capital = num(d.capital_quote);
+  if (capital == null || capital <= 0) return null;
+  const holds = (Array.isArray(d.holds) ? d.holds : []).map((h) => ({
+    module: text(h?.module),
+    symbol: text(h?.symbol).toUpperCase(),
+    ref: text(h?.ref),
+    cost: num(h?.cost_quote) ?? 0,
+    at: parseTime(h?.at),
+  }));
+  const skip = d.last_skip && typeof d.last_skip === "object" ? d.last_skip : null;
+  return {
+    at: latest.occurredAt,
+    mode: latest.mode || "",
+    event: text(d.event),
+    note: text(d.note),
+    capital,
+    cash: num(d.cash_quote) ?? 0,
+    invested: num(d.invested_quote) ?? holds.reduce((s, h) => s + h.cost, 0),
+    mareInvested: num(d.mare_invested_quote) ?? 0,
+    garimpoInvested: num(d.garimpo_invested_quote) ?? 0,
+    realized: num(d.realized_pnl_quote) ?? 0,
+    cdi: num(d.cdi_total_quote) ?? 0,
+    mareOrder: num(d.mare_order_quote),
+    garimpoSlice: num(d.garimpo_slice_quote),
+    startedAt: parseTime(d.started_at),
+    skipped: num(d.skipped_count) ?? 0,
+    lastSkip: skip && {
+      at: parseTime(skip.at),
+      module: text(skip.module),
+      symbol: text(skip.symbol).toUpperCase(),
+      needed: num(skip.needed_quote),
+      cash: num(skip.cash_quote),
+    },
+    holds,
+    mareCount: holds.filter((h) => h.module === "mare").length,
+    garimpoCount: holds.filter((h) => h.module === "garimpo").length,
   };
 }
 
