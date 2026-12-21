@@ -529,7 +529,7 @@ function renderStatus() {
   } else {
     nodes.push(el("span", { class: "pill pill-off" }, [el("span", { class: "dot" }), `Bot parado · último sinal ${formatAgo(inst.lastSeen, now)}`]));
   }
-  nodes.push(chip(formatMode(ov.mode), "chip-gold", "i-cpu"));
+  nodes.push(chip(formatMode(ov.mode), "chip-accent", "i-cpu"));
   if (inst) {
     const commit = shortCommit(inst.commit) || shortCommit(inst.version);
     const url = commitUrl(inst.commit) || commitUrl(inst.version);
@@ -772,7 +772,7 @@ function pocketCard(p) {
     ]),
   ]);
 
-  const chips = [chip(`Fatias: ${p.slices.length} de ${p.maxSlices}`, p.slices.length ? "chip-gold" : "", "i-coins")];
+  const chips = [chip(`Fatias: ${p.slices.length} de ${p.maxSlices}`, p.slices.length ? "chip-accent" : "", "i-coins")];
   if (p.buyBelow != null) {
     chips.push(chip(`Compra abaixo de ${formatQuotePrice(p.buyBelow)}`, "chip-flat", "i-entry", p.toBuyPct != null ? `O preço precisa cair ${plainPercent(p.toBuyPct)} para a próxima compra (${p.triggerDropPct ?? 40}% abaixo da máxima de ${p.highWindowDays ?? 90} dias).` : ""));
   } else if (p.slices.length >= p.maxSlices) {
@@ -820,7 +820,7 @@ function garimpoRow(t) {
     t.fee != null ? `taxa ${formatMoney(t.fee, q)}` : "",
   ].filter(Boolean).join(" · ");
   return el("li", { class: "tl" }, [
-    el("span", { class: `tl-icon ${sell ? (t.pnl >= 0 ? "up" : "down") : "gold"}` }, svg(sell ? "i-check" : "i-entry")),
+    el("span", { class: `tl-icon ${sell ? (t.pnl >= 0 ? "up" : "down") : "accent"}` }, svg(sell ? "i-check" : "i-entry")),
     el("div", { class: "tl-body" }, [el("div", { class: "tl-title" }, title), el("div", { class: "tl-text" }, text)]),
     el("time", { class: "tl-time", datetime: t.day || "" }, t.day ? formatDay(t.day) : "—"),
   ]);
@@ -992,6 +992,28 @@ function renderIntervals() {
   els.intervalos.replaceChildren(...INTERVALS.map((i) => el("button", { type: "button", "data-interval": i.id, "aria-pressed": String(i.id === state.interval) }, i.label)));
 }
 
+/** Cores da paleta, lidas das variáveis de css/styles.css, para os gráficos seguirem o tema. */
+function paletteColors() {
+  const css = getComputedStyle(document.documentElement);
+  const get = (name, fallback) => css.getPropertyValue(name).trim() || fallback;
+  return {
+    text: get("--text", "#f6f3ea"),
+    muted: get("--muted", "#c9c1b0"),
+    accent: get("--accent", "#e0b15a"),
+    gain: get("--gain", "#7fd3a4"),
+    loss: get("--loss", "#f19a88"),
+    info: get("--info", "#a9c4e6"),
+  };
+}
+
+/** "#rrggbb" + opacidade → "rgba(...)", formato que a biblioteca de gráficos entende. */
+function withAlpha(hex, a) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex);
+  if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+}
+
 async function ensureCharts() {
   if (charts.lib) return charts.lib;
   charts.lib = await import("./vendor/lightweight-charts.mjs");
@@ -999,12 +1021,13 @@ async function ensureCharts() {
 }
 
 function baseChartOptions(LW, extra = {}) {
+  const c = paletteColors();
   return {
     autoSize: true,
-    layout: { background: { type: LW.ColorType.Solid, color: "transparent" }, textColor: "#c9c1b0", fontFamily: "IBM Plex Mono, monospace", fontSize: 11 },
-    grid: { vertLines: { color: "rgba(236,226,204,0.05)" }, horzLines: { color: "rgba(236,226,204,0.05)" } },
-    rightPriceScale: { borderColor: "rgba(236,226,204,0.14)" },
-    timeScale: { borderColor: "rgba(236,226,204,0.14)", timeVisible: true, secondsVisible: false },
+    layout: { background: { type: LW.ColorType.Solid, color: "transparent" }, textColor: c.muted, fontFamily: "IBM Plex Mono, monospace", fontSize: 11 },
+    grid: { vertLines: { color: withAlpha(c.text, 0.05) }, horzLines: { color: withAlpha(c.text, 0.05) } },
+    rightPriceScale: { borderColor: withAlpha(c.text, 0.14) },
+    timeScale: { borderColor: withAlpha(c.text, 0.14), timeVisible: true, secondsVisible: false },
     localization: { locale: "pt-BR" },
     crosshair: { mode: LW.CrosshairMode.Normal },
     ...extra,
@@ -1038,6 +1061,7 @@ async function loadChart({ quiet = false } = {}) {
 }
 
 async function drawPriceChart(pair, spec) {
+  const pc = paletteColors();
   const candles = state.chartCandles;
   if (!candles?.length) {
     els.graficoVazio.textContent = state.chartError || "Carregando velas…";
@@ -1050,10 +1074,10 @@ async function drawPriceChart(pair, spec) {
     const chart = LW.createChart(els.grafico, baseChartOptions(LW));
     charts.price = {
       chart,
-      candles: chart.addSeries(LW.CandlestickSeries, { upColor: "#7fd3a4", downColor: "#f19a88", borderVisible: false, wickUpColor: "#7fd3a4", wickDownColor: "#f19a88" }),
-      ma: chart.addSeries(LW.LineSeries, { color: "#e0b15a", lineWidth: 2, priceLineVisible: false, crosshairMarkerVisible: false, title: "média" }),
-      upper: chart.addSeries(LW.LineSeries, { color: "rgba(127,211,164,0.75)", lineWidth: 1, lineStyle: LW.LineStyle.Dashed, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }),
-      lower: chart.addSeries(LW.LineSeries, { color: "rgba(241,154,136,0.75)", lineWidth: 1, lineStyle: LW.LineStyle.Dashed, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }),
+      candles: chart.addSeries(LW.CandlestickSeries, { upColor: pc.gain, downColor: pc.loss, borderVisible: false, wickUpColor: pc.gain, wickDownColor: pc.loss }),
+      ma: chart.addSeries(LW.LineSeries, { color: pc.accent, lineWidth: 2, priceLineVisible: false, crosshairMarkerVisible: false, title: "média" }),
+      upper: chart.addSeries(LW.LineSeries, { color: withAlpha(pc.gain, 0.75), lineWidth: 1, lineStyle: LW.LineStyle.Dashed, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }),
+      lower: chart.addSeries(LW.LineSeries, { color: withAlpha(pc.loss, 0.75), lineWidth: 1, lineStyle: LW.LineStyle.Dashed, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }),
       lines: [],
       key: "",
     };
@@ -1075,31 +1099,31 @@ async function drawPriceChart(pair, spec) {
     c.ma.setData(ma);
     c.upper.setData(b.upper);
     c.lower.setData(b.lower);
-    legend.push(swatchItem("#e0b15a", `Média de ${plan.period} dias`), swatchItem("rgba(127,211,164,0.9)", `Compra acima de +${plan.bandPct}%`, true), swatchItem("rgba(241,154,136,0.9)", `Venda abaixo de −${plan.bandPct}%`, true));
+    legend.push(swatchItem(pc.accent, `Média de ${plan.period} dias`), swatchItem(withAlpha(pc.gain, 0.9), `Compra acima de +${plan.bandPct}%`, true), swatchItem(withAlpha(pc.loss, 0.9), `Venda abaixo de −${plan.bandPct}%`, true));
   } else {
     c.ma.setData([]);
     c.upper.setData([]);
     c.lower.setData([]);
     if (ma.length) {
       const m = ma.at(-1).value;
-      c.lines.push(c.candles.createPriceLine({ price: m, color: "#e0b15a", lineWidth: 2, lineStyle: 0, title: `média ${plan.period}d` }));
-      c.lines.push(c.candles.createPriceLine({ price: m * (1 + plan.bandPct / 100), color: "rgba(127,211,164,0.8)", lineWidth: 1, lineStyle: 2, title: "compra" }));
-      c.lines.push(c.candles.createPriceLine({ price: m * (1 - plan.bandPct / 100), color: "rgba(241,154,136,0.8)", lineWidth: 1, lineStyle: 2, title: "venda" }));
-      legend.push(swatchItem("#e0b15a", `Média de ${plan.period} dias do último fechamento diário, como linha fixa`), swatchItem("rgba(127,211,164,0.9)", "Banda de compra e venda", true));
+      c.lines.push(c.candles.createPriceLine({ price: m, color: pc.accent, lineWidth: 2, lineStyle: 0, title: `média ${plan.period}d` }));
+      c.lines.push(c.candles.createPriceLine({ price: m * (1 + plan.bandPct / 100), color: withAlpha(pc.gain, 0.8), lineWidth: 1, lineStyle: 2, title: "compra" }));
+      c.lines.push(c.candles.createPriceLine({ price: m * (1 - plan.bandPct / 100), color: withAlpha(pc.loss, 0.8), lineWidth: 1, lineStyle: 2, title: "venda" }));
+      legend.push(swatchItem(pc.accent, `Média de ${plan.period} dias do último fechamento diário, como linha fixa`), swatchItem(withAlpha(pc.gain, 0.9), "Banda de compra e venda", true));
     }
   }
   const pos = pair.position;
   if (pos && !pos.stale) {
-    if (pos.entryPrice) c.lines.push(c.candles.createPriceLine({ price: pos.entryPrice, color: "#a9c4e6", lineWidth: 1, lineStyle: 1, title: "entrada" }));
-    if (pos.stopPrice) c.lines.push(c.candles.createPriceLine({ price: pos.stopPrice, color: "#f19a88", lineWidth: 1, lineStyle: 1, title: "stop" }));
-    legend.push(swatchItem("#a9c4e6", "Entrada da posição aberta", true), swatchItem("#f19a88", "Stop", true));
+    if (pos.entryPrice) c.lines.push(c.candles.createPriceLine({ price: pos.entryPrice, color: pc.info, lineWidth: 1, lineStyle: 1, title: "entrada" }));
+    if (pos.stopPrice) c.lines.push(c.candles.createPriceLine({ price: pos.stopPrice, color: pc.loss, lineWidth: 1, lineStyle: 1, title: "stop" }));
+    legend.push(swatchItem(pc.info, "Entrada da posição aberta", true), swatchItem(pc.loss, "Stop", true));
   }
   const first = candles[0].time;
-  const markers = markersFor(state.timeline, pair.symbol, spec.ms)
+  const markers = markersFor(state.timeline, pair.symbol, spec.ms, { gain: pc.gain, loss: pc.loss })
     .filter((m) => m.time >= first)
     .map((m) => ({ ...m, time: m.time + shift }));
   c.markers.setMarkers(markers);
-  if (markers.length) legend.push(dotItem("#7fd3a4", "Entrada / saída com ganho"), dotItem("#f19a88", "Saída com perda"));
+  if (markers.length) legend.push(dotItem(pc.gain, "Entrada / saída com ganho"), dotItem(pc.loss, "Saída com perda"));
   const source = state.chartSource === "spot" && pair.market === "futures" ? "Velas do spot, porque os futuros não responderam." : state.chartSource === "exemplo" ? "Velas de exemplo." : `Velas de ${spec.label} da Binance.`;
   legend.push(el("li", { class: "faint" }, `${source}${spec.id === "1d" ? " Dias em UTC, como na Binance." : " Horário de Brasília."}`));
   els.legenda.replaceChildren(...legend);
@@ -1124,6 +1148,7 @@ function dotItem(color, label) {
 /* ---------- desempenho ---------- */
 
 async function renderPerformance() {
+  const pc = paletteColors();
   const ov = state.overview;
   const q = mainQuote();
   renderBars(els.motivos, ov.reasons.map((r) => ({ label: formatCloseReason(r.reason) === "—" ? "Sem motivo" : formatCloseReason(r.reason), icon: reasonIcon(r.reason), totals: r.totals })), q);
@@ -1132,10 +1157,10 @@ async function renderPerformance() {
   const LW = await ensureCharts();
   if (!charts.equity) {
     const chart = LW.createChart(els.curva, baseChartOptions(LW, { handleScroll: false, handleScale: false }));
-    charts.equity = { chart, series: chart.addSeries(LW.BaselineSeries, { baseValue: { type: "price", price: 0 }, topLineColor: "#7fd3a4", topFillColor1: "rgba(127,211,164,0.28)", topFillColor2: "rgba(127,211,164,0.02)", bottomLineColor: "#f19a88", bottomFillColor1: "rgba(241,154,136,0.02)", bottomFillColor2: "rgba(241,154,136,0.28)", lineWidth: 2, priceLineVisible: false }) };
+    charts.equity = { chart, series: chart.addSeries(LW.BaselineSeries, { baseValue: { type: "price", price: 0 }, topLineColor: pc.gain, topFillColor1: withAlpha(pc.gain, 0.28), topFillColor2: withAlpha(pc.gain, 0.02), bottomLineColor: pc.loss, bottomFillColor1: withAlpha(pc.loss, 0.02), bottomFillColor2: withAlpha(pc.loss, 0.28), lineWidth: 2, priceLineVisible: false }) };
   }
   if (!charts.days) {
-    const chart = LW.createChart(els.dias, baseChartOptions(LW, { handleScroll: false, handleScale: false, timeScale: { borderColor: "rgba(236,226,204,0.14)", timeVisible: false } }));
+    const chart = LW.createChart(els.dias, baseChartOptions(LW, { handleScroll: false, handleScale: false, timeScale: { borderColor: withAlpha(paletteColors().text, 0.14), timeVisible: false } }));
     charts.days = { chart, series: chart.addSeries(LW.HistogramSeries, { priceLineVisible: false, lastValueVisible: false }) };
   }
   let last = -Infinity;
@@ -1148,7 +1173,7 @@ async function renderPerformance() {
   }
   charts.equity.series.setData(points);
   charts.equity.chart.timeScale().fitContent();
-  charts.days.series.setData(ov.daily.map((d) => ({ time: d.day, value: d.totals.net, color: d.totals.net >= 0 ? "rgba(127,211,164,0.85)" : "rgba(241,154,136,0.85)" })));
+  charts.days.series.setData(ov.daily.map((d) => ({ time: d.day, value: d.totals.net, color: d.totals.net >= 0 ? withAlpha(pc.gain, 0.85) : withAlpha(pc.loss, 0.85) })));
   charts.days.chart.timeScale().fitContent();
 }
 
@@ -1226,10 +1251,10 @@ function describeItem(item) {
     }
     if (item.kind === GARIMPO_KIND) {
       const n = (d.trades || []).length;
-      return { icon: "i-coins", tone: "gold", title: `Garimpo · ${where}`, text: n ? `${n} ${n === 1 ? "operação" : "operações"} no dia` : "sem compra nem venda no dia" };
+      return { icon: "i-coins", tone: "accent", title: `Garimpo · ${where}`, text: n ? `${n} ${n === 1 ? "operação" : "operações"} no dia` : "sem compra nem venda no dia" };
     }
     const cq = d.quote || q;
-    return { icon: "i-coins", tone: "gold", title: `CDI simulado · ${where}`, text: [d.idle_quote != null && `${formatMoney(d.idle_quote, cq)} parados`, d.yield_quote != null && `renderam ${formatMoney(d.yield_quote, cq)}`, d.accrued_quote != null && `acumulado ${formatMoney(d.accrued_quote, cq)}`, d.annual_rate_pct && `${String(d.annual_rate_pct).replace(".", ",")}% ao ano`].filter(Boolean).join(" · ") };
+    return { icon: "i-coins", tone: "accent", title: `CDI simulado · ${where}`, text: [d.idle_quote != null && `${formatMoney(d.idle_quote, cq)} parados`, d.yield_quote != null && `renderam ${formatMoney(d.yield_quote, cq)}`, d.accrued_quote != null && `acumulado ${formatMoney(d.accrued_quote, cq)}`, d.annual_rate_pct && `${String(d.annual_rate_pct).replace(".", ",")}% ao ano`].filter(Boolean).join(" · ") };
   }
   const r = item.record;
   if (item.kind === "trade") {
@@ -1262,7 +1287,7 @@ function describeItem(item) {
   } else if (role === "take_profit") {
     title = `Alvo colocado · ${r.symbol}`;
     icon = "i-flag";
-    t = "gold";
+    t = "accent";
     text.push(`em ${formatQuotePrice(r.price ?? r.stopPrice)}`);
   } else if (role === "exit" || role === "flatten") {
     title = `${role === "flatten" ? "Zeragem" : "Saída"}${sim} · ${r.symbol}`;
