@@ -1,18 +1,18 @@
-/* Paleta. Troque as cores só aqui: o resto do CSS e os gráficos (js/app.js) leem estas variáveis. */
+/* Paleta grafite e violeta. Troque as cores só aqui: o resto do CSS e os gráficos (js/app.js) leem estas variáveis. */
 :root {
-  --bg: #0e120c;
-  --bg-raise: #171d14;
-  --bg-card: #141a12;
-  --bg-inset: #0b0f0a;
-  --text: #f6f3ea;
-  --muted: #c9c1b0;
-  --faint: #9c9482;
-  --accent: #e0b15a;
-  --on-accent: #1b1407;
-  --gain: #7fd3a4;
-  --loss: #f19a88;
-  --info: #a9c4e6;
-  --warn: #f0c36b;
+  --bg: #0d0d11;
+  --bg-raise: #1a1a20;
+  --bg-card: #15151a;
+  --bg-inset: #09090c;
+  --text: #f4f4f7;
+  --muted: #bdbdc9;
+  --faint: #8f8f9d;
+  --accent: #a78bfa;
+  --on-accent: #160b33;
+  --gain: #34d399;
+  --loss: #fb7185;
+  --info: #60a5fa;
+  --warn: #fbbf24;
   --line: color-mix(in srgb, var(--text) 12%, transparent);
   --line-strong: color-mix(in srgb, var(--text) 26%, transparent);
   --accent-dim: color-mix(in srgb, var(--accent) 14%, transparent);
@@ -147,7 +147,7 @@ h3 { margin: 0; font-size: 0.92rem; font-weight: 700; color: var(--muted); }
 .pair[data-selected="true"] { border-color: color-mix(in srgb, var(--accent) 60%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent) inset; }
 .pair-head { display: flex; align-items: center; gap: 10px; }
 .coin { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 0.78rem; color: var(--on-accent); background: var(--accent); flex: none; }
-.coin[data-asset="ETH"] { background: #a9b6f2; }
+.coin[data-asset="ETH"] { background: #93c5fd; }
 .coin[data-asset="SOL"] { background: linear-gradient(135deg, #9b7bf2, #5fe0b8); }
 .pair-name { display: grid; line-height: 1.2; }
 .pair-name strong { font-size: 1.02rem; }

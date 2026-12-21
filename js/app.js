@@ -997,12 +997,12 @@ function paletteColors() {
   const css = getComputedStyle(document.documentElement);
   const get = (name, fallback) => css.getPropertyValue(name).trim() || fallback;
   return {
-    text: get("--text", "#f6f3ea"),
-    muted: get("--muted", "#c9c1b0"),
-    accent: get("--accent", "#e0b15a"),
-    gain: get("--gain", "#7fd3a4"),
-    loss: get("--loss", "#f19a88"),
-    info: get("--info", "#a9c4e6"),
+    text: get("--text", "#f4f4f7"),
+    muted: get("--muted", "#bdbdc9"),
+    accent: get("--accent", "#a78bfa"),
+    gain: get("--gain", "#34d399"),
+    loss: get("--loss", "#fb7185"),
+    info: get("--info", "#60a5fa"),
   };
 }
 

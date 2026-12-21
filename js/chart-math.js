@@ -133,7 +133,7 @@ export const ZONE_TEXT = {
 };
 
 /** Bolinhas de compra e venda no gráfico a partir da linha do tempo. As cores vêm da paleta do painel. */
-export function markersFor(items, symbol, intervalMs, colors = { gain: "#5cc98f", loss: "#ef6f5e" }) {
+export function markersFor(items, symbol, intervalMs, colors = { gain: "#34d399", loss: "#fb7185" }) {
   const out = [];
   for (const item of items || []) {
     if (item.symbol !== symbol || !item.record) continue;
