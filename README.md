@@ -47,7 +47,6 @@ Tudo se atualiza sozinho a cada 15 segundos (o contador fica no topo; a busca pa
 - **Gráfico de preço** (5 min, 1 h, 4 h e 1 dia) com a média longa do plano (BTC e ETH 100 dias, SOL 200 dias), a banda de compra e venda, entradas e saídas marcadas, e linhas de entrada e stop da posição aberta. No diário a média e a banda são linhas; nos intervalos menores aparecem como linhas fixas do último fechamento diário. Um sinal `regime` com `strategy_ma_period` ou `band_pct` troca o período e a banda.
 - **Resultado acumulado** e **resultado por dia**, **por motivo de saída** e **por par**.
 - **Tabela de trades** ordenável por data, par, resultado, percentual e duração, com filtro por par.
-- **Glossário** com os termos da tela, incluindo média longa, banda, estado do mercado, ADX, freio de notícias e CDI simulado.
 
 As velas vêm da API pública da Binance, sem login. Nos futuros, se `fapi.binance.com` não responder, o gráfico usa as velas do spot do mesmo par e avisa na legenda.
 

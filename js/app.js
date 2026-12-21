@@ -4,7 +4,7 @@
  */
 import { normalizeBaseUrl } from "./api.js";
 import { INTERVALS, ZONE_TEXT, bandPosition, band, fetchKlines, markersFor, planFor, sma } from "./chart-math.js";
-import { GLOSSARY, brasiliaDayKey, versionLabel } from "./explain.js";
+import { brasiliaDayKey, versionLabel } from "./explain.js";
 import {
   formatAgo,
   formatCloseReason,
@@ -86,7 +86,6 @@ const els = {
   tabela: $("#tabela-trades"),
   filtroParTabela: $("#filtro-par-tabela"),
   notaTabela: $("#nota-tabela"),
-  glossario: $("#lista-glossario"),
   conexao: $("#conexao"),
   formApi: $("#form-api"),
   apiUrl: $("#api-url"),
@@ -212,7 +211,6 @@ function boot() {
     if (!document.hidden && Date.now() >= state.nextAt) poll(false);
   });
 
-  renderGlossary();
   renderSource();
   renderIntervals();
   setInterval(tick, 1000);
@@ -1542,11 +1540,7 @@ function renderTable() {
   els.notaTabela.textContent = `${rows.length} trades${rows.length > 500 ? ", mostrando os 500 primeiros da ordem escolhida" : ""}. Resultado com a estimativa de taxa quando o bot a inclui.${more}`;
 }
 
-/* ---------- glossário e utilidades ---------- */
-
-function renderGlossary() {
-  els.glossario.replaceChildren(...GLOSSARY.map((g) => el("div", {}, [el("dt", {}, g.term), el("dd", {}, g.text)])));
-}
+/* ---------- utilidades ---------- */
 
 const whenFormat = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 

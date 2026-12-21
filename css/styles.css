@@ -224,10 +224,6 @@ table.trades { width: 100%; border-collapse: collapse; font-size: 0.86rem; min-w
 
 /* Glossário e conexão */
 details.card > summary { cursor: pointer; font-weight: 800; }
-.glossary { display: grid; gap: 10px; margin: 14px 0 0; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
-.glossary div { display: grid; }
-.glossary dt { font-weight: 700; }
-.glossary dd { margin: 2px 0 0; color: var(--muted); font-size: 0.9rem; }
 .stack { display: grid; gap: 8px; margin-top: 12px; }
 .url-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .url-row input { flex: 1 1 260px; }
