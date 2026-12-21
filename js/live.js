@@ -641,3 +641,68 @@ export function garimpoTrades(items) {
   }
   return [...byKey.values()].sort((a, b) => (b.at?.getTime() ?? 0) - (a.at?.getTime() ?? 0) || b.key.localeCompare(a.key));
 }
+
+/**
+ * Resumo do topo do painel: Maré e Garimpo somados, com quanto vem de cada um.
+ * Só soma o Garimpo na mesma moeda de cotação da Maré.
+ *
+ * - Resultado fechado: trades fechados da Maré + lucro já vendido do Garimpo (sem o CDI do caixa).
+ * - Hoje: resultado da Maré hoje + vendas de fatia do Garimpo com dia de hoje (Brasília).
+ * - Trades fechados: trades da Maré + fatias vendidas do Garimpo.
+ * - Posições abertas: posições da Maré + fatias abertas do Garimpo, com o resultado aberto a preço de hoje.
+ * - Última ordem ou trade: a mais recente entre a Maré e as compras e vendas do Garimpo.
+ */
+export function topSummary({ mare = {}, pockets = [], garimpoTrades: gTrades = [], quote = "BRL", now = new Date() } = {}) {
+  const mine = (pockets || []).filter((p) => (quoteOf(p.symbol) || "BRL") === quote);
+  const has = mine.length > 0;
+  const today = brasiliaDayKey(now);
+  const sells = (gTrades || []).filter((t) => t.side === "sell" && (quoteOf(t.symbol) || "BRL") === quote);
+  const sellsToday = sells.filter((t) => t.day === today);
+
+  const g = {
+    realized: mine.reduce((s, p) => s + (p.realized || 0), 0),
+    closed: mine.reduce((s, p) => s + (p.closedSlices || 0), 0),
+    open: mine.reduce((s, p) => s + p.slices.length, 0),
+    openPnl: 0,
+    priced: 0,
+    todayNet: sellsToday.reduce((s, t) => s + (t.pnl || 0), 0),
+    todayClosed: sellsToday.length,
+  };
+  for (const p of mine) {
+    for (const s of p.slices) {
+      if (s.gain == null) continue;
+      g.openPnl += s.gain;
+      g.priced += 1;
+    }
+  }
+
+  const m = {
+    net: mare.net || 0,
+    closed: mare.closed || 0,
+    winning: mare.winning || 0,
+    todayNet: mare.todayNet || 0,
+    todayClosed: mare.todayClosed || 0,
+    open: mare.open || 0,
+    openPnl: mare.openPnl || 0,
+    priced: mare.priced || 0,
+  };
+
+  // Acerto só quando o histórico do Garimpo traz todas as vendas; senão não dá para contar.
+  const closed = m.closed + g.closed;
+  let winPct = null;
+  if (closed && (!has || sells.length === g.closed)) {
+    winPct = ((m.winning + sells.filter((t) => (t.pnl || 0) > 0).length) / closed) * 100;
+  }
+
+  const times = [mare.lastEventAt, ...(gTrades || []).map((t) => t.at)].filter((d) => d instanceof Date && !Number.isNaN(d.getTime()));
+  const last = times.length ? new Date(Math.max(...times.map((d) => d.getTime()))) : null;
+
+  return {
+    hasGarimpo: has,
+    closed: { net: m.net + g.realized, mare: m.net, garimpo: g.realized },
+    today: { net: m.todayNet + g.todayNet, closed: m.todayClosed + g.todayClosed, mare: m.todayNet, garimpo: g.todayNet },
+    trades: { count: closed, mare: m.closed, garimpo: g.closed, winPct },
+    open: { count: m.open + g.open, mare: m.open, garimpo: g.open, pnl: m.openPnl + g.openPnl, priced: m.priced + g.priced },
+    last,
+  };
+}

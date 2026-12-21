@@ -29,6 +29,7 @@ import {
   fetchTimeline,
   garimpoPockets,
   garimpoTotals,
+  topSummary,
   garimpoTrades,
   mergeTimeline,
   newestTime,
@@ -590,7 +591,6 @@ function mainQuote() {
 function renderKpis() {
   const ov = state.overview;
   if (!ov) return;
-  const q = mainQuote();
   const t = ov.totals;
   const open = ov.positions.filter((p) => !p.stale);
   let openPnl = 0;
@@ -603,21 +603,54 @@ function renderKpis() {
       priced += 1;
     }
   }
-  const winPct = t.closed ? (t.winning / t.closed) * 100 : 0;
-  const cards = [
-    kpi("i-wave", "Resultado fechado", formatMoney(t.net, q, { signed: true }), tone(t.net), `${formatMoney(t.gains, q)} ganhos · ${formatMoney(t.losses, q)} perdas`),
-    kpi("i-clock", "Hoje", formatMoney(ov.today.net, q, { signed: true }), tone(ov.today.net), ov.today.closed ? `${formatCount(ov.today.closed)} trades fechados hoje` : "Nenhum trade fechado hoje"),
-    kpi("i-check", "Trades fechados", formatCount(t.closed), "", t.closed ? `${formatWinRate(t.winRate) || "—"} de acerto · ${t.winning} ganhos, ${t.losing} perdas` : "Ainda sem trade fechado", t.closed ? winPct : null),
-    kpi("i-entry", "Posições abertas", formatCount(open.length), "", open.length ? (priced ? `Resultado aberto ${formatMoney(openPnl, q, { signed: true })}` : "Buscando preço…") : "Nenhuma posição aberta", null, priced ? tone(openPnl) : ""),
-    kpi("i-pulse", "Última ordem ou trade", ov.lastEventAt ? formatAgo(ov.lastEventAt) : "—", "", ov.lastEventAt ? formatWhen(ov.lastEventAt) : "Nada gravado ainda"),
-  ];
-  els.kpis.replaceChildren(...cards);
+  const pockets = state.legacy ? [] : garimpoPockets(ov.signals, garimpoPrices());
+  const hasMarePairs = pairList().some((p) => quoteOf(p.symbol));
+  const q = hasMarePairs || !pockets.length ? mainQuote() : quoteOf(pockets[0].symbol) || "BRL";
+  const sum = topSummary({
+    mare: { net: t.net, closed: t.closed, winning: t.winning, todayNet: ov.today.net, todayClosed: ov.today.closed, open: open.length, openPnl, priced, lastEventAt: ov.lastEventAt },
+    pockets,
+    garimpoTrades: garimpoTrades(state.garimpoTimeline),
+    quote: q,
+  });
+
+  if (!sum.hasGarimpo) {
+    const winPct = t.closed ? (t.winning / t.closed) * 100 : 0;
+    els.kpis.replaceChildren(
+      kpi("i-wave", "Resultado fechado", formatMoney(t.net, q, { signed: true }), tone(t.net), `${formatMoney(t.gains, q)} ganhos · ${formatMoney(t.losses, q)} perdas`),
+      kpi("i-clock", "Hoje", formatMoney(ov.today.net, q, { signed: true }), tone(ov.today.net), ov.today.closed ? `${formatCount(ov.today.closed)} trades fechados hoje` : "Nenhum trade fechado hoje"),
+      kpi("i-check", "Trades fechados", formatCount(t.closed), "", t.closed ? `${formatWinRate(t.winRate) || "—"} de acerto · ${t.winning} ganhos, ${t.losing} perdas` : "Ainda sem trade fechado", t.closed ? winPct : null),
+      kpi("i-entry", "Posições abertas", formatCount(open.length), "", open.length ? (priced ? `Resultado aberto ${formatMoney(openPnl, q, { signed: true })}` : "Buscando preço…") : "Nenhuma posição aberta", null, priced ? tone(openPnl) : ""),
+      kpi("i-pulse", "Última ordem ou trade", ov.lastEventAt ? formatAgo(ov.lastEventAt) : "—", "", ov.lastEventAt ? formatWhen(ov.lastEventAt) : "Nada gravado ainda"),
+    );
+    return;
+  }
+
+  // Maré e Garimpo juntos. A linha de baixo de cada card diz quanto vem de cada um.
+  const money = (v) => formatMoney(v, q, { signed: true });
+  const split = (a, b) => `Maré ${a} · Garimpo ${b}`;
+  const slices = (n) => `${formatCount(n)} ${n === 1 ? "fatia" : "fatias"}`;
+  const c = sum.closed;
+  const d = sum.today;
+  const tr = sum.trades;
+  const op = sum.open;
+  const openDetail = op.count
+    ? op.priced
+      ? `Aberto ${money(op.pnl)} · ${split(formatCount(op.mare), slices(op.garimpo))}`
+      : `Buscando preço… · ${split(formatCount(op.mare), slices(op.garimpo))}`
+    : "Nenhuma posição nem fatia aberta";
+  els.kpis.replaceChildren(
+    kpi("i-wave", "Resultado fechado", money(c.net), tone(c.net), split(money(c.mare), money(c.garimpo)), null, "", "Maré: trades fechados. Garimpo: lucro das fatias já vendidas, sem o CDI do caixa."),
+    kpi("i-clock", "Hoje", money(d.net), tone(d.net), d.closed ? split(money(d.mare), money(d.garimpo)) : "Nada fechado hoje", null, "", "Trades da Maré fechados hoje e fatias do Garimpo vendidas hoje (horário de Brasília)."),
+    kpi("i-check", "Trades fechados", formatCount(tr.count), "", tr.count ? `${tr.winPct != null ? `${formatWinRate(tr.winPct / 100) || "—"} de acerto · ` : ""}${split(formatCount(tr.mare), `${formatCount(tr.garimpo)} ${tr.garimpo === 1 ? "venda" : "vendas"}`)}` : "Ainda sem trade nem venda de fatia", tr.winPct, "", "No Garimpo, cada fatia vendida conta como um trade fechado."),
+    kpi("i-entry", "Posições abertas", formatCount(op.count), "", openDetail, null, op.priced ? tone(op.pnl) : "", "No Garimpo, cada fatia comprada conta como uma posição. O resultado aberto usa o preço de hoje."),
+    kpi("i-pulse", "Última ordem ou trade", sum.last ? formatAgo(sum.last) : "—", "", sum.last ? formatWhen(sum.last) : "Nada gravado ainda", null, "", "A mais recente entre a Maré e as compras e vendas do Garimpo."),
+  );
 }
 
-function kpi(icon, label, value, valueTone, detail, bar = null, detailTone = "") {
+function kpi(icon, label, value, valueTone, detail, bar = null, detailTone = "", title = "") {
   const kids = [el("span", { class: "kpi-label" }, [svg(icon), label]), el("span", { class: `kpi-value ${valueTone}` }, value), el("span", { class: `kpi-detail ${detailTone}` }, detail)];
   if (bar != null) kids.push(el("span", { class: "kpi-bar", "aria-hidden": "true" }, el("span", { style: `width:${bar.toFixed(1)}%` })));
-  return el("div", { class: "kpi" }, kids);
+  return el("div", { class: "kpi", title: title || null }, kids);
 }
 
 function renderPairs() {
