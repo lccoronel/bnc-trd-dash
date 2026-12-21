@@ -208,24 +208,7 @@ h3 { margin: 0; font-size: 0.92rem; font-weight: 700; color: var(--muted); }
 .bar-row .value { font-family: var(--mono); font-size: 0.84rem; text-align: right; white-space: nowrap; }
 .bar-row small { display: block; color: var(--faint); font-family: var(--sans); font-size: 0.74rem; }
 
-/* Linha do tempo */
-.timeline { list-style: none; margin: 0; padding: 0; display: grid; max-height: 560px; overflow: auto; }
-.tl { display: grid; grid-template-columns: 34px 1fr auto; gap: 10px; align-items: start; padding: 10px 4px; border-bottom: 1px solid var(--line); }
-.tl-icon { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--bg-raise); border: 1px solid var(--line); color: var(--muted); }
-.tl-icon .icon { width: 16px; height: 16px; }
-.tl-icon.up { color: var(--gain); background: var(--gain-bg); }
-.tl-icon.down { color: var(--loss); background: var(--loss-bg); }
-.tl-icon.info { color: var(--info); background: var(--info-bg); }
-.tl-icon.warn { color: var(--warn); background: var(--warn-bg); }
-.tl-icon.accent { color: var(--accent); background: var(--accent-dim); }
-.tl-body { min-width: 0; }
-.tl-title { font-weight: 700; font-size: 0.92rem; }
-.tl-text { color: var(--muted); font-size: 0.86rem; overflow-wrap: anywhere; }
-.tl-time { color: var(--faint); font-size: 0.78rem; font-family: var(--mono); text-align: right; white-space: nowrap; }
-.tl.fresh { animation: fresh 2.4s ease-out; }
 @keyframes fresh { from { background: color-mix(in srgb, var(--accent) 16%, transparent); } to { background: transparent; } }
-.tl-day { padding: 12px 4px 4px; color: var(--accent); font-size: 0.76rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; border-bottom: 1px solid var(--line); }
-.tl-empty { padding: 16px 4px; color: var(--faint); }
 
 /* Tabela */
 .table-wrap { overflow: auto; max-height: 520px; border: 1px solid var(--line); border-radius: 12px; }
@@ -266,8 +249,6 @@ details.card > summary { cursor: pointer; font-weight: 800; }
   .bar-status { order: 3; flex-basis: 100%; }
   .chart-price { height: 340px; }
   .kpi-value { font-size: 1.2rem; }
-  .tl { grid-template-columns: 30px 1fr; }
-  .tl-time { grid-column: 2; text-align: left; }
 }
 
 @media (prefers-reduced-motion: reduce) {

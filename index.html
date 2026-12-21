@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="referrer" content="no-referrer" />
-    <meta name="description" content="Painel em tempo real do bot de trade na Binance: status, posições, gráficos e linha do tempo." />
+    <meta name="description" content="Painel em tempo real do bot de trade na Binance: status, posições, gráficos e trades." />
     <meta name="theme-color" content="#0d0d11" />
     <title>Painel ao vivo · Bot Binance</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231a1a20'/%3E%3Cpath d='M8 20.5 16 8l8 12.5' fill='none' stroke='%23a78bfa' stroke-width='2.4' stroke-linejoin='round'/%3E%3Cpath d='M11 20.5h10' stroke='%2334d399' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E" />
@@ -141,22 +141,6 @@
         </section>
       </div>
 
-      <section class="section card" aria-labelledby="titulo-linha">
-        <div class="section-head">
-          <h2 id="titulo-linha">Linha do tempo</h2>
-          <div class="segmented" id="filtro-linha" role="group" aria-label="Filtrar a linha do tempo">
-            <button type="button" data-kind="" aria-pressed="true">Tudo</button>
-            <button type="button" data-kind="order" aria-pressed="false">Ordens</button>
-            <button type="button" data-kind="trade" aria-pressed="false">Trades</button>
-            <button type="button" data-kind="signal" aria-pressed="false">Sinais</button>
-          </div>
-        </div>
-        <ol class="timeline" id="linha"></ol>
-        <div class="row-actions">
-          <button type="button" class="button button-ghost" id="mais-linha" hidden>Carregar mais antigos</button>
-        </div>
-      </section>
-
       <section class="section card" aria-labelledby="titulo-tabela">
         <div class="section-head">
           <h2 id="titulo-tabela">Trades fechados</h2>
@@ -184,6 +168,9 @@
           </table>
         </div>
         <p class="hint" id="nota-tabela"></p>
+        <div class="row-actions">
+          <button type="button" class="button button-ghost" id="mais-linha" hidden>Carregar mais antigos</button>
+        </div>
       </section>
 
       <details class="section card" id="glossario">

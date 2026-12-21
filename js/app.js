@@ -82,8 +82,6 @@ const els = {
   dias: $("#grafico-dias"),
   motivos: $("#motivos"),
   porPar: $("#por-par"),
-  filtroLinha: $("#filtro-linha"),
-  linha: $("#linha"),
   maisLinha: $("#mais-linha"),
   tabela: $("#tabela-trades"),
   filtroParTabela: $("#filtro-par-tabela"),
@@ -130,7 +128,6 @@ const state = {
   lastOk: null,
   selected: "",
   interval: "1d",
-  tlFilter: "",
   tableSort: { key: "time", dir: "desc" },
   tableSymbol: "",
   daily: new Map(), // "SYMBOL|market" → { candles, source }
@@ -163,13 +160,6 @@ function boot() {
     state.mode = els.modo.value;
     resetData();
     poll(true);
-  });
-  els.filtroLinha.addEventListener("click", (event) => {
-    const button = event.target.closest("button[data-kind]");
-    if (!button) return;
-    state.tlFilter = button.dataset.kind;
-    for (const b of els.filtroLinha.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b === button));
-    renderTimeline();
   });
   els.maisLinha.addEventListener("click", loadOlder);
   els.garimpoBolsos.addEventListener("click", (event) => {
@@ -1496,110 +1486,11 @@ function renderBars(container, rows, q) {
   );
 }
 
-/* ---------- linha do tempo ---------- */
+/* ---------- histórico mais antigo ---------- */
 
+/** O painel não mostra mais a linha do tempo; só o botão de buscar trades mais antigos. */
 function renderTimeline() {
-  const items = state.timeline.filter((i) => {
-    // CDI simulado fica fora da linha do tempo; só aparece se for rendimento de verdade.
-    if (i.kind === "cdi" && !cdiIsReal(i.signal?.data)) return false;
-    if (!state.tlFilter) return true;
-    if (state.tlFilter === "signal") return Boolean(i.signal);
-    return i.kind === state.tlFilter;
-  });
-  const shown = items.slice(0, 300);
-  const out = [];
-  let day = "";
-  for (const item of shown) {
-    const key = brasiliaDayKey(item.occurredAt);
-    if (key !== day) {
-      day = key;
-      out.push(el("li", { class: "tl-day" }, dayLabel(item.occurredAt)));
-    }
-    out.push(timelineRow(item));
-  }
-  if (!out.length) out.push(el("li", { class: "tl-empty" }, "Nada por aqui ainda."));
-  els.linha.replaceChildren(...out);
   els.maisLinha.hidden = state.cursor.done || state.example || state.legacy;
-}
-
-function timelineRow(item) {
-  const d = describeItem(item);
-  return el("li", { class: `tl${state.freshIds.has(item.id) ? " fresh" : ""}` }, [
-    el("span", { class: `tl-icon ${d.tone}` }, svg(d.icon)),
-    el("div", { class: "tl-body" }, [el("div", { class: "tl-title" }, d.title), d.text ? el("div", { class: "tl-text" }, d.text) : null]),
-    el("time", { class: "tl-time", datetime: item.occurredAt.toISOString() }, clock(item.occurredAt)),
-  ]);
-}
-
-/** Frase de cada item da linha do tempo. */
-function describeItem(item) {
-  const q = quoteOf(item.symbol);
-  if (item.signal) {
-    const d = item.signal.data;
-    const where = item.symbol || "todos os pares";
-    if (item.kind === "regime") {
-      const r = REGIME_TEXT[d.state] || { label: d.state, tone: "flat" };
-      const parts = [d.price && `preço ${formatQuotePrice(d.price)}`, d.ma_long && `média ${d.ma_long_period || 200}d ${formatQuotePrice(d.ma_long)}`, d.ma_slope_pct != null && `inclinação ${formatSignedPercent(d.ma_slope_pct)}`, d.adx && `ADX ${String(d.adx).replace(".", ",")}`].filter(Boolean);
-      return { icon: "i-wave", tone: r.tone === "up" ? "up" : r.tone === "down" ? "down" : "info", title: `Mercado em ${r.label.toLowerCase()} · ${where}`, text: parts.join(" · ") };
-    }
-    if (item.kind === "news_brake") {
-      const action = { alert: "Alerta de notícia", block: d.enforced ? "Freio bloqueou compras novas" : "Freio bloquearia compras novas (só registro)", release: "Freio liberado" }[d.action] || "Freio de notícias";
-      const text = [d.headline, d.source && `fonte: ${d.source}`, d.target && `alvo: ${d.target}`, d.value_usd && `US$ ${Number(d.value_usd).toLocaleString("pt-BR")}`, d.reason].filter(Boolean).join(" · ");
-      return { icon: "i-brake", tone: d.action === "release" ? "up" : d.enforced && d.action === "block" ? "down" : "warn", title: `${action} · ${where}`, text };
-    }
-    if (item.kind === GARIMPO_KIND) {
-      const n = (d.trades || []).length;
-      return { icon: "i-coins", tone: "accent", title: `Garimpo · ${where}`, text: n ? `${n} ${n === 1 ? "operação" : "operações"} no dia` : "sem compra nem venda no dia" };
-    }
-    const cq = d.quote || q;
-    return { icon: "i-coins", tone: "accent", title: `CDI simulado · ${where}`, text: [d.idle_quote != null && `${formatMoney(d.idle_quote, cq)} parados`, d.yield_quote != null && `renderam ${formatMoney(d.yield_quote, cq)}`, d.accrued_quote != null && `acumulado ${formatMoney(d.accrued_quote, cq)}`, d.annual_rate_pct && `${String(d.annual_rate_pct).replace(".", ",")}% ao ano`].filter(Boolean).join(" · ") };
-  }
-  const r = item.record;
-  if (item.kind === "trade") {
-    const pnl = r.pnlQuote ?? 0;
-    return {
-      icon: pnl >= 0 ? "i-check" : "i-x",
-      tone: pnl >= 0 ? "up" : "down",
-      title: `Trade fechado · ${r.symbol} ${formatMoney(pnl, q, { signed: true })}`,
-      text: [`${r.positionSide === "short" ? "Vendido" : "Comprado"} a ${formatQuotePrice(r.entryPrice)}, saiu a ${formatQuotePrice(r.exitPrice)}${r.pnlPercent != null ? ` (${formatSignedPercent(r.pnlPercent)})` : ""}`, formatCloseReason(r.closeReason), r.strategy].filter((x) => x && x !== "—").join(" · "),
-    };
-  }
-  const dead = /reject|cancel|expired/i.test(r.status);
-  const role = String(r.role || "").toLowerCase();
-  const sim = r.simulated || r.mode === "dry_run" ? " simulada" : "";
-  let title = `${formatRole(role)} · ${r.symbol}`;
-  let icon = "i-info";
-  let t = "info";
-  let text = [];
-  if (role === "entry") {
-    const short = r.positionSide === "short";
-    title = `${short ? "Venda" : "Compra"}${sim} · ${r.symbol}`;
-    icon = short ? "i-exit" : "i-entry";
-    t = "up";
-    text.push(`${r.quantity != null ? `${String(+r.quantity.toFixed(8)).replace(".", ",")} a ` : ""}${formatQuotePrice(r.price)}`);
-  } else if (role === "stop") {
-    title = `Stop colocado · ${r.symbol}`;
-    icon = "i-shield";
-    t = "warn";
-    text.push(`em ${formatQuotePrice(r.stopPrice ?? r.price)}`);
-  } else if (role === "take_profit") {
-    title = `Alvo colocado · ${r.symbol}`;
-    icon = "i-flag";
-    t = "accent";
-    text.push(`em ${formatQuotePrice(r.price ?? r.stopPrice)}`);
-  } else if (role === "exit" || role === "flatten") {
-    title = `${role === "flatten" ? "Zeragem" : "Saída"}${sim} · ${r.symbol}`;
-    icon = "i-exit";
-    t = "info";
-    if (r.price) text.push(`a ${formatQuotePrice(r.price)}`);
-  }
-  if (dead) {
-    t = "down";
-    text.unshift(formatStatus(r.status));
-  }
-  if (r.strategy) text.push(r.strategy);
-  if (r.market) text.push(formatMarket(r.market));
-  return { icon, tone: t, title, text: text.join(" · ") };
 }
 
 /* ---------- tabela de trades ---------- */
@@ -1647,7 +1538,7 @@ function renderTable() {
   });
   if (!body.length) body.push(el("tr", {}, el("td", { colspan: "9", class: "faint" }, "Nenhum trade fechado.")));
   els.tabela.querySelector("tbody").replaceChildren(...body);
-  const more = state.cursor.done ? "" : " Há trades mais antigos: use Carregar mais antigos na linha do tempo.";
+  const more = state.cursor.done ? "" : " Há trades mais antigos: use Carregar mais antigos aqui embaixo.";
   els.notaTabela.textContent = `${rows.length} trades${rows.length > 500 ? ", mostrando os 500 primeiros da ordem escolhida" : ""}. Resultado com a estimativa de taxa quando o bot a inclui.${more}`;
 }
 
@@ -1657,25 +1548,10 @@ function renderGlossary() {
   els.glossario.replaceChildren(...GLOSSARY.map((g) => el("div", {}, [el("dt", {}, g.term), el("dd", {}, g.text)])));
 }
 
-const clockFormat = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" });
 const whenFormat = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
-const dayFormat = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", weekday: "long", day: "2-digit", month: "long" });
-
-function clock(date) {
-  return clockFormat.format(date);
-}
 
 function formatWhen(date) {
   return date instanceof Date && !Number.isNaN(date.getTime()) ? whenFormat.format(date) : "—";
-}
-
-function dayLabel(date) {
-  const key = brasiliaDayKey(date);
-  const today = brasiliaDayKey(new Date());
-  const yesterday = brasiliaDayKey(new Date(Date.now() - 86_400_000));
-  if (key === today) return "Hoje";
-  if (key === yesterday) return "Ontem";
-  return dayFormat.format(date);
 }
 
 function tone(value) {
