@@ -156,6 +156,7 @@ h3 { margin: 0; font-size: 0.92rem; font-weight: 700; color: var(--muted); }
 .coin { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 0.78rem; color: var(--on-accent); background: var(--accent); flex: none; }
 .coin[data-asset="ETH"] { background: #93c5fd; }
 .coin[data-asset="SOL"] { background: linear-gradient(135deg, #9b7bf2, #5fe0b8); }
+.coin-glyph { font-size: 1.15rem; font-weight: 700; line-height: 1; }
 .pair-name { display: grid; line-height: 1.2; }
 .pair-name strong { font-size: 1.02rem; }
 .pair-name span { color: var(--faint); font-size: 0.8rem; }

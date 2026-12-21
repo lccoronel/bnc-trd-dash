@@ -671,6 +671,15 @@ function winChip(pct) {
   return el("span", { class: `chip chip-win ${pct >= 50 ? "chip-up" : "chip-down"}`, title: "Acerto: trades e vendas de fatia que fecharam no lucro" }, `${formatWinRate(pct / 100) || "—"} acerto`);
 }
 
+// Símbolo de cada moeda no círculo do card. Moeda sem símbolo conhecido fica com as iniciais.
+const COIN_SYMBOLS = { BTC: "₿", ETH: "Ξ", SOL: "◎" };
+
+function coinBadge(symbol) {
+  const asset = assetOf(symbol);
+  const glyph = COIN_SYMBOLS[asset];
+  return el("span", { class: `coin${glyph ? " coin-glyph" : ""}`, "data-asset": asset, title: asset }, glyph || asset.slice(0, 4));
+}
+
 const MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
 
 /** "2026-12" vira "dezembro". */
@@ -709,8 +718,8 @@ function pairCard(pair) {
   const pos = pair.position;
 
   const head = el("div", { class: "pair-head" }, [
-    el("span", { class: "coin", "data-asset": assetOf(pair.symbol) }, assetOf(pair.symbol).slice(0, 4)),
-    el("span", { class: "pair-name" }, [el("strong", {}, pair.symbol), el("span", {}, [formatMarket(pair.market), pair.strategy ? ` · ${pair.strategy}` : ""].join(""))]),
+    coinBadge(pair.symbol),
+    el("span", { class: "pair-name", title: [formatMarket(pair.market), pair.strategy].filter(Boolean).join(" · ") || null }, [el("strong", {}, pair.symbol)]),
     el("span", { class: "pair-price" }, [
       el("strong", {}, price != null ? formatQuotePrice(price) : "—"),
       el("span", { class: tone(change) }, change != null ? `${formatSignedPercent(change)} no dia` : daily ? "" : "buscando preço"),
@@ -827,7 +836,7 @@ function renderGarimpo() {
 function pocketCard(p) {
   const q = quoteOf(p.symbol);
   const head = el("div", { class: "pair-head" }, [
-    el("span", { class: "coin", "data-asset": assetOf(p.symbol) }, assetOf(p.symbol).slice(0, 4)),
+    coinBadge(p.symbol),
     el("span", { class: "pair-name" }, [el("strong", {}, p.symbol), el("span", {}, `Garimpo · começou com ${formatMoney(p.capital, q)}`)]),
     el("span", { class: "pair-price" }, [
       el("strong", {}, formatMoney(p.equity, q)),
