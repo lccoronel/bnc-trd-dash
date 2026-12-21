@@ -655,12 +655,12 @@ function renderKpis() {
 // "M" para a Maré e "G" para o Garimpo; o nome inteiro fica no texto de passar o mouse.
 function moduleChip(name, value, money) {
   const cls = value > 0 ? "chip-up" : value < 0 ? "chip-down" : "";
-  return el("span", { class: `chip ${cls}`, title: `${name} ${money(value)}` }, el("span", { class: "chip-text" }, `${name[0]} ${money(value)}`));
+  return el("span", { class: `chip ${cls}`, title: `${name} ${money(value)}` }, el("span", { class: "chip-text" }, [el("span", { class: "chip-initial" }, name[0]), ` ${money(value)}`]));
 }
 
 /** Quantidade de trades de um módulo, em etiqueta neutra ("M 9"). */
 function countChip(name, count) {
-  return el("span", { class: "chip", title: `${name}: ${formatCount(count)} ${count === 1 ? "trade fechado" : "trades fechados"}` }, el("span", { class: "chip-text" }, `${name[0]} ${formatCount(count)}`));
+  return el("span", { class: "chip", title: `${name}: ${formatCount(count)} ${count === 1 ? "trade fechado" : "trades fechados"}` }, el("span", { class: "chip-text" }, [el("span", { class: "chip-initial" }, name[0]), ` ${formatCount(count)}`]));
 }
 
 /** Acerto ao lado do número: verde de 50% para cima, vermelho abaixo. */

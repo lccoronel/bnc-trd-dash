@@ -138,6 +138,7 @@ h3 { margin: 0; font-size: 0.92rem; font-weight: 700; color: var(--muted); }
 .kpi-split { display: flex; flex-wrap: nowrap; gap: 5px; margin-top: 3px; min-width: 0; }
 .kpi-split .chip { font-size: 0.68rem; padding: 2px 7px; flex: 0 1 auto; min-width: 0; }
 .kpi-split .chip-text { overflow: hidden; text-overflow: ellipsis; }
+.kpi-split .chip-initial { color: var(--accent); font-weight: 800; }
 .kpi { min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .kpi-value.with-chip { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .kpi-value .chip-win { font-family: var(--sans); font-size: 0.68rem; padding: 2px 7px; letter-spacing: 0; }
