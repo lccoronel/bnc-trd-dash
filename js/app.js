@@ -71,7 +71,8 @@ const els = {
   garimpoResumo: $("#garimpo-resumo"),
   mareResumo: $("#mare-resumo"),
   garimpoBolsos: $("#garimpo-bolsos"),
-  garimpoHistorico: $("#garimpo-historico"),
+  garimpoTransacoes: $("#garimpo-transacoes"),
+  mareTransacoes: $("#mare-transacoes"),
   paresGrafico: $("#pares-grafico"),
   intervalos: $("#intervalos"),
   grafico: $("#grafico-preco"),
@@ -720,6 +721,7 @@ function renderPairs() {
   }
   if (!state.selected || !pairs.some((p) => p.symbol === state.selected)) state.selected = pairs[0].symbol;
   els.pares.replaceChildren(...pairs.map(pairCard));
+  els.mareTransacoes.replaceChildren(transactionTable(mareRows(), "Nenhuma compra ou venda da Maré ainda."));
 }
 
 function pairCard(pair) {
@@ -852,13 +854,13 @@ function renderGarimpo() {
   if (!pockets.length) {
     els.garimpoResumo.replaceChildren();
     els.garimpoBolsos.replaceChildren(el("p", { class: "waiting" }, state.legacy ? "Este modo da API não mostra o Garimpo." : "O bot ainda não mandou o Garimpo. Os bolsos aparecem depois da primeira vela diária com o módulo ligado."));
-    els.garimpoHistorico.replaceChildren();
+    els.garimpoTransacoes.replaceChildren();
     return;
   }
   state.pockets = pockets;
   els.garimpoBolsos.replaceChildren(...pockets.map(pocketCard));
   const trades = garimpoTrades(state.garimpoTimeline).slice(0, 200);
-  els.garimpoHistorico.replaceChildren(...(trades.length ? trades.map(garimpoRow) : [el("li", { class: "tl-empty" }, "Nenhuma compra ou venda do Garimpo ainda.")]));
+  els.garimpoTransacoes.replaceChildren(transactionTable(garimpoRows(trades, pockets), "Nenhuma compra ou venda do Garimpo ainda."));
 }
 
 function pocketCard(p) {
@@ -909,21 +911,97 @@ function pocketCard(p) {
   return el("article", { class: "pair pocket", "data-symbol": p.symbol }, [head, el("div", { class: "pair-chips" }, chips), ...blocks]);
 }
 
-function garimpoRow(t) {
-  const q = quoteOf(t.symbol);
-  const sell = t.side === "sell";
-  const title = sell ? `${t.manual ? "Venda manual" : "Venda"} · ${t.symbol} ${formatMoney(t.pnl, q, { signed: true })}` : `Compra · ${t.symbol}`;
-  const text = [
-    `${formatMoney(t.value, q)} a ${formatQuotePrice(t.price)}`,
-    t.manual ? "pedida no painel" : "",
-    sell && t.heldDays != null ? `fatia ficou ${formatCount(t.heldDays)} dias` : "",
-    t.fee != null ? `taxa ${formatMoney(t.fee, q)}` : "",
-  ].filter(Boolean).join(" · ");
-  return el("li", { class: "tl" }, [
-    el("span", { class: `tl-icon ${sell ? (t.pnl >= 0 ? "up" : "down") : "accent"}` }, svg(sell ? "i-check" : "i-entry")),
-    el("div", { class: "tl-body" }, [el("div", { class: "tl-title" }, title), el("div", { class: "tl-text" }, text)]),
-    el("time", { class: "tl-time", datetime: t.day || "" }, t.day ? formatDay(t.day) : "—"),
-  ]);
+/* ---------- tabela de compras e vendas de cada módulo ---------- */
+
+const TX_HEAD = ["Data", "Par", "Tipo", "Preço", "Quantidade", "Valor", "Resultado", "Detalhe"];
+
+/**
+ * Uma linha por compra ou venda: quando, par, tipo, preço, quantidade, valor em
+ * reais, resultado (na venda, ou a preço de hoje se ainda aberta) e detalhe.
+ */
+function transactionTable(rows, empty) {
+  const head = el("thead", {}, el("tr", {}, TX_HEAD.map((h, i) => el("th", { scope: "col", class: i >= 3 && i <= 6 ? "num" : null }, h))));
+  const body = rows.slice(0, 300).map((r) => {
+    const q = quoteOf(r.symbol);
+    const sell = r.side === "sell";
+    const result = r.pnl != null
+      ? el("span", { class: tone(r.pnl) }, `${formatMoney(r.pnl, q, { signed: true })}${r.pct != null ? ` (${formatSignedPercent(r.pct)})` : ""}`)
+      : "—";
+    return el("tr", { class: r.open ? "tx-open" : null }, [
+      el("td", { class: "mono" }, r.at ? formatWhen(r.at) : "—"),
+      el("td", {}, r.symbol),
+      el("td", {}, el("span", { class: `chip chip-side ${sell ? "chip-flat" : "chip-accent"}` }, sell ? "Venda" : r.open ? "Compra · aberta" : "Compra")),
+      el("td", { class: "num" }, r.price != null ? formatQuotePrice(r.price) : "—"),
+      el("td", { class: "num" }, formatQty(r.qty)),
+      el("td", { class: "num" }, r.value != null ? formatMoney(r.value, q) : "—"),
+      el("td", { class: "num" }, result),
+      el("td", { class: "faint" }, r.detail || ""),
+    ]);
+  });
+  if (!body.length) body.push(el("tr", {}, el("td", { colspan: String(TX_HEAD.length), class: "faint" }, empty)));
+  return el("div", { class: "table-wrap tx-wrap" }, el("table", { class: "trades tx" }, [head, el("tbody", {}, body)]));
+}
+
+/** Compras e vendas da Maré a partir dos trades fechados, das ordens de entrada e das posições abertas. */
+function mareRows() {
+  const entries = new Map();
+  for (const item of state.timeline) {
+    if (item.kind === "order" && String(item.record?.role || "").toLowerCase() === "entry" && item.record.clientOrderId) entries.set(item.record.clientOrderId, item.record);
+  }
+  const rows = [];
+  const used = new Set();
+  for (const item of state.timeline) {
+    if (item.kind !== "trade") continue;
+    const t = item.record;
+    const short = String(t.positionSide || "").toLowerCase() === "short";
+    const entry = t.entryClientOrderId ? entries.get(t.entryClientOrderId) : null;
+    if (entry) used.add(entry.clientOrderId);
+    const dur = entry?.occurredAt && t.occurredAt ? formatDuration(t.occurredAt - entry.occurredAt) : "";
+    rows.push({
+      at: t.occurredAt, symbol: t.symbol, side: short ? "buy" : "sell", price: t.exitPrice, qty: t.quantity,
+      value: t.exitPrice != null && t.quantity != null ? t.exitPrice * t.quantity : null,
+      pnl: t.pnlQuote, pct: t.pnlPercent,
+      detail: [formatCloseReason(t.closeReason), dur && `ficou ${dur}`].filter((x) => x && x !== "—").join(" · "),
+    });
+    rows.push({
+      at: entry?.occurredAt ?? null, symbol: t.symbol, side: short ? "sell" : "buy", price: t.entryPrice, qty: t.quantity,
+      value: t.entryPrice != null && t.quantity != null ? t.entryPrice * t.quantity : null,
+      pnl: null, pct: null, detail: entry?.stopPrice != null ? `stop ${formatQuotePrice(entry.stopPrice)}` : "",
+    });
+  }
+  for (const pos of state.overview?.positions || []) {
+    if (pos.stale) continue;
+    const pair = pairList().find((p) => p.symbol === pos.symbol);
+    const u = pair ? unrealized(pos, lastPrice(pair)) : null;
+    rows.push({
+      at: pos.since, symbol: pos.symbol, side: pos.positionSide === "short" ? "sell" : "buy", open: true,
+      price: pos.entryPrice, qty: pos.quantity, value: pos.entryPrice != null && pos.quantity != null ? pos.entryPrice * pos.quantity : null,
+      pnl: u ? u.value : null, pct: u ? u.pct : null,
+      detail: pos.stopPrice != null ? `stop ${formatQuotePrice(pos.stopPrice)}` : "",
+    });
+  }
+  return rows.sort((a, b) => (b.at?.getTime() ?? 0) - (a.at?.getTime() ?? 0));
+}
+
+/** Compras e vendas do Garimpo; a compra de uma fatia ainda aberta mostra o resultado a preço de hoje. */
+function garimpoRows(trades, pockets) {
+  const openSlices = new Map();
+  for (const p of pockets || []) for (const s of p.slices) if (s.id) openSlices.set(`${p.symbol}|${s.id}`, s);
+  return trades.map((t) => {
+    const sell = t.side === "sell";
+    const open = !sell ? openSlices.get(`${t.symbol}|${t.sliceId}`) : null;
+    const cost = sell && t.value != null && t.pnl != null ? t.value - t.pnl - (t.fee ?? 0) : null;
+    return {
+      at: t.at, symbol: t.symbol, side: t.side, open: Boolean(open), price: t.price, qty: t.quantity, value: t.value,
+      pnl: sell ? t.pnl : open?.gain ?? null,
+      pct: sell ? (cost ? (t.pnl / cost) * 100 : null) : open?.gainPct ?? null,
+      detail: [
+        sell && t.manual ? "venda manual" : sell ? "alvo de +100%" : "",
+        sell && t.heldDays != null ? `fatia ficou ${formatCount(t.heldDays)} dias` : "",
+        t.fee != null ? `taxa ${formatMoney(t.fee, quoteOf(t.symbol))}` : "",
+      ].filter(Boolean).join(" · "),
+    };
+  });
 }
 
 /* ---------- venda manual de uma fatia do Garimpo ---------- */

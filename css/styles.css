@@ -291,3 +291,8 @@ details.card > summary { cursor: pointer; font-weight: 800; }
 .range-bar { display: flex; height: 6px; border-radius: 3px; overflow: hidden; background: var(--bg-inset); }
 .range-bar .loss-part { background: var(--loss); opacity: 0.75; }
 .range-bar .gain-part { background: var(--gain); opacity: 0.75; margin-left: auto; }
+.tx-wrap { max-height: 460px; }
+table.tx { min-width: 860px; }
+.tx .chip-side { font-size: 0.7rem; padding: 2px 8px; }
+.tx tr.tx-open td { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+#mare-transacoes, #garimpo-transacoes { margin-top: 4px; }
