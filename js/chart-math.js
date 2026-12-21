@@ -132,8 +132,8 @@ export const ZONE_TEXT = {
   inside: "Dentro da banda: pelo plano, nada muda",
 };
 
-/** Bolinhas de compra e venda no gráfico a partir da linha do tempo. */
-export function markersFor(items, symbol, intervalMs) {
+/** Bolinhas de compra e venda no gráfico a partir da linha do tempo. As cores vêm da paleta do painel. */
+export function markersFor(items, symbol, intervalMs, colors = { gain: "#34d399", loss: "#fb7185" }) {
   const out = [];
   for (const item of items || []) {
     if (item.symbol !== symbol || !item.record) continue;
@@ -142,10 +142,10 @@ export function markersFor(items, symbol, intervalMs) {
     const bucket = Math.floor(at / (intervalMs / 1000)) * (intervalMs / 1000);
     if (item.kind === "order" && r.role === "entry" && !/reject|cancel|expired/i.test(r.status)) {
       const short = r.positionSide === "short";
-      out.push({ time: bucket, position: short ? "aboveBar" : "belowBar", color: "#5cc98f", shape: short ? "arrowDown" : "arrowUp", text: short ? "venda" : "compra", id: item.id });
+      out.push({ time: bucket, position: short ? "aboveBar" : "belowBar", color: colors.gain, shape: short ? "arrowDown" : "arrowUp", text: short ? "venda" : "compra", id: item.id });
     } else if (item.kind === "trade") {
       const win = (r.pnlQuote ?? 0) >= 0;
-      out.push({ time: bucket, position: "aboveBar", color: win ? "#5cc98f" : "#ef6f5e", shape: "circle", text: win ? "saída +" : "saída −", id: item.id });
+      out.push({ time: bucket, position: "aboveBar", color: win ? colors.gain : colors.loss, shape: "circle", text: win ? "saída +" : "saída −", id: item.id });
     }
   }
   // O gráfico exige os marcadores em ordem de tempo.
