@@ -1052,18 +1052,26 @@ function openPositionBlock(pos, price, q, info) {
   const profit = u && !pos.stale
     ? el("span", { class: `right ${tone(u.value)}` }, `${u.value > 0 ? "lucro" : u.value < 0 ? "prejuízo" : "empatado"} ${formatMoney(Math.abs(u.value), q)} (${formatSignedPercent(u.pct)})`)
     : null;
+  const now = u && !pos.stale && value != null ? value + u.value : null;
+  // Quanto um preço fica acima ou abaixo da entrada, do ponto de vista da posição.
+  const vsEntry = (level) => {
+    if (level == null || !pos.entryPrice) return "";
+    const pct = ((level - pos.entryPrice) / pos.entryPrice) * 100 * (short ? -1 : 1);
+    return ` (${formatSignedPercent(pct)})`;
+  };
   const facts = [
     [short ? "Vendeu a" : "Comprou a", formatQuotePrice(pos.entryPrice)],
-    ["Valor", value != null ? formatMoney(value, q) : "—"],
-    [short ? "Recompra se fechar acima de" : "Vende se fechar abaixo de", exit != null ? formatQuotePrice(exit) : "—"],
-    ["Stop", pos.stopPrice != null ? formatQuotePrice(pos.stopPrice) : "—"],
+    [short ? "Valor da venda" : "Valor pago", value != null ? formatMoney(value, q) : "—"],
     ["Quantidade", formatQty(pos.quantity)],
+    ["Valendo agora", now != null ? formatMoney(now, q) : "—"],
+    [short ? "Recompra se fechar acima de" : "Vende se fechar abaixo de", exit != null ? `${formatQuotePrice(exit)}${vsEntry(exit)}` : "—"],
+    ["Stop", pos.stopPrice != null ? `${formatQuotePrice(pos.stopPrice)}${vsEntry(pos.stopPrice)}` : "—"],
     [short ? "Vendeu em" : "Comprou em", pos.since ? formatWhen(pos.since) : "—"],
   ];
   const kids = [
     el("div", { class: "pair-block-title" }, [sideChip(short ? "Venda (short)" : "Compra", short ? "chip-down" : "chip-up"), "Posição aberta", profit]),
     factList(facts),
-    el("span", { class: "faint" }, `O lucro usa o preço de agora${exit != null ? ". A venda é no fechamento diário (21h de Brasília)" : ""}${pos.stopPrice != null ? ", ou antes, se o preço tocar o stop" : ""}.`),
+    el("span", { class: "faint" }, `Não há preço-alvo: a Maré vende no fechamento diário (21h de Brasília) que ficar abaixo desse nível${pos.stopPrice != null ? ", ou antes, se o preço tocar o stop" : ""}. O nível sobe junto com a média. Entre parênteses, a distância do preço de compra.`),
   ];
   if (pos.stale) kids.push(el("span", { class: "stale-note" }, [svg("i-alert"), STALE_TEXT[pos.staleReason] || "Talvez não exista mais."]));
   return el("div", { class: `pair-block${pos.stale ? " stale" : ""}` }, kids);
