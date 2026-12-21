@@ -38,7 +38,7 @@ No topo da página, em **Conexão com a API**, cole outro endereço e toque em *
 
 Tudo se atualiza sozinho a cada 15 segundos (o contador fica no topo; a busca para enquanto a aba está escondida). Itens novos na linha do tempo piscam ao chegar.
 
-- **Topo:** se o bot está no ar (heartbeat nos últimos 3 minutos), o modo, a versão da imagem (tag `vX.Y.Z`, com o commit ao passar o mouse e link para ele; bot antigo sem tag mostra o hash), há quanto tempo roda, o último sinal de vida e a última ordem ou trade.
+- **Topo:** se o bot está no ar (heartbeat nos últimos 3 minutos), o modo, a versão da imagem (tag `vX.Y.Z`, com o commit ao passar o mouse e link para ele; bot antigo sem tag mostra o hash), há quanto tempo roda e o último sinal de vida. A última atividade da Maré e do Garimpo fica no card "Última atividade".
 - **Cards de resumo:** somam a Maré e o Garimpo, e a linha de baixo de cada card mostra quanto vem de cada um. O primeiro card é o resultado fechado do mês corrente (do dia 1 até agora, horário de Brasília); o total desde o começo fica no texto de passar o mouse. No Garimpo, fatia vendida conta como trade fechado, fatia comprada como posição aberta (a preço de hoje) e o resultado fechado é o lucro das fatias vendidas, sem o CDI do caixa. Sem o Garimpo, os cards ficam como antes, só com a Maré.
 - **Avisos:** bot parado, posição que talvez não exista mais (o bot reiniciou depois da entrada ou não negocia mais o par), freio de notícias bloqueando ou só registrando, erro de rede e modo compatível.
 - **Números do topo:** resultado fechado, resultado de hoje (Brasília), trades com a taxa de acerto, posições abertas com o resultado aberto e a última ordem ou trade.

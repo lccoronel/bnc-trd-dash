@@ -537,7 +537,6 @@ function renderStatus() {
     if (ov.online && inst.startedAt) nodes.push(chip(`rodando ${formatDuration(now - inst.startedAt) || "agora"}`, "", "i-clock"));
     if (ov.online) nodes.push(chip(`último sinal ${formatAgo(inst.lastSeen, now)}`, "", "i-pulse"));
   }
-  if (ov.lastEventAt) nodes.push(chip(`última ordem ou trade ${formatAgo(ov.lastEventAt, now)}`));
   els.status.replaceChildren(...nodes);
   if (els.modo.value !== state.mode) els.modo.value = state.mode;
 }
