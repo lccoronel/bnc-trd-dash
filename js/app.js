@@ -769,7 +769,15 @@ function pairCard(pair) {
   blocks.push(
     el("div", { class: "pair-block" }, [
       el("div", { class: "pair-block-title" }, [svg("i-check"), "Resultado fechado", el("span", { class: `right ${tone(t.net)}` }, t.closed ? formatMoney(t.net, q, { signed: true }) : "—")]),
-      el("span", { class: "faint" }, t.closed ? `${t.closed} trades · ${formatWinRate(t.winRate) || "—"} de acerto · melhor ${formatMoney(pair.best, q, { signed: true })}, pior ${formatMoney(pair.worst, q, { signed: true })}${pair.lastTradeAt ? ` · último ${formatAgo(pair.lastTradeAt)}` : ""}` : "Nenhum trade fechado neste par."),
+      t.closed
+        ? factList([
+            ["Trades", formatCount(t.closed)],
+            ["Acerto", formatWinRate(t.winRate) || "—"],
+            ["Melhor", el("span", { class: tone(pair.best) }, formatMoney(pair.best, q, { signed: true }))],
+            ["Pior", el("span", { class: tone(pair.worst) }, formatMoney(pair.worst, q, { signed: true }))],
+            ["Último trade", pair.lastTradeAt ? formatAgo(pair.lastTradeAt) : "—"],
+          ])
+        : el("span", { class: "faint" }, "Nenhum trade fechado neste par."),
     ]),
   );
 
