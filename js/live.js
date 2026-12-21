@@ -647,6 +647,8 @@ export function garimpoTrades(items) {
  * Só soma o Garimpo na mesma moeda de cotação da Maré.
  *
  * - Resultado fechado: trades fechados da Maré + lucro já vendido do Garimpo (sem o CDI do caixa).
+ * - Mês: o mesmo resultado fechado, só do mês corrente (Brasília). A Maré vem do daily
+ *   do overview; o Garimpo, das vendas de fatia do histórico com dia neste mês.
  * - Hoje: resultado da Maré hoje + vendas de fatia do Garimpo com dia de hoje (Brasília).
  * - Trades fechados: trades da Maré + fatias vendidas do Garimpo.
  * - Posições abertas: posições da Maré + fatias abertas do Garimpo, com o resultado aberto a preço de hoje.
@@ -658,6 +660,17 @@ export function topSummary({ mare = {}, pockets = [], garimpoTrades: gTrades = [
   const today = brasiliaDayKey(now);
   const sells = (gTrades || []).filter((t) => t.side === "sell" && (quoteOf(t.symbol) || "BRL") === quote);
   const sellsToday = sells.filter((t) => t.day === today);
+  const month = today.slice(0, 7);
+  const sellsMonth = sells.filter((t) => String(t.day || "").startsWith(month));
+  const mareMonth = { net: 0, gains: 0, losses: 0, closed: 0 };
+  for (const d of mare.daily || []) {
+    if (!String(d.day || "").startsWith(month)) continue;
+    mareMonth.net += d.totals?.net || 0;
+    mareMonth.gains += d.totals?.gains || 0;
+    mareMonth.losses += d.totals?.losses || 0;
+    mareMonth.closed += d.totals?.closed || 0;
+  }
+  const gMonth = sellsMonth.reduce((s, t) => s + (t.pnl || 0), 0);
 
   const g = {
     realized: mine.reduce((s, p) => s + (p.realized || 0), 0),
@@ -700,6 +713,15 @@ export function topSummary({ mare = {}, pockets = [], garimpoTrades: gTrades = [
   return {
     hasGarimpo: has,
     closed: { net: m.net + g.realized, mare: m.net, garimpo: g.realized },
+    month: {
+      key: month,
+      net: mareMonth.net + gMonth,
+      mare: mareMonth.net,
+      garimpo: gMonth,
+      gains: mareMonth.gains + sellsMonth.reduce((s, t) => s + Math.max(t.pnl || 0, 0), 0),
+      losses: mareMonth.losses + sellsMonth.reduce((s, t) => s + Math.max(-(t.pnl || 0), 0), 0),
+      closed: mareMonth.closed + sellsMonth.length,
+    },
     today: { net: m.todayNet + g.todayNet, closed: m.todayClosed + g.todayClosed, mare: m.todayNet, garimpo: g.todayNet },
     trades: { count: closed, mare: m.closed, garimpo: g.closed, winPct },
     open: { count: m.open + g.open, mare: m.open, garimpo: g.open, pnl: m.openPnl + g.openPnl, priced: m.priced + g.priced },

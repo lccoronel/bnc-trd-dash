@@ -504,6 +504,25 @@ describe("resumo do topo com Maré e Garimpo", () => {
     assert.equal(s.last.toISOString(), "2026-12-21T15:00:00.000Z");
   });
 
+  test("resultado do mês corrente soma só os dias deste mês (Brasília)", () => {
+    const daily = [
+      { day: "2026-11-30", totals: { net: 50, gains: 50, losses: 0, closed: 1 } },
+      { day: "2026-12-02", totals: { net: -8, gains: 2, losses: 10, closed: 2 } },
+      { day: "2026-12-21", totals: { net: 5, gains: 5, losses: 0, closed: 1 } },
+    ];
+    const gTrades = [
+      ...trades,
+      { side: "sell", symbol: "ETHBRL", day: "2026-11-28", pnl: 70, at: new Date("2026-11-28T21:00:00Z") },
+      { side: "sell", symbol: "ETHBRL", day: "2026-12-03", pnl: -6, at: new Date("2026-12-03T21:00:00Z") },
+    ];
+    const s = topSummary({ mare: { ...mare, daily }, pockets, garimpoTrades: gTrades, quote: "BRL", now });
+    assert.deepEqual(s.month, { key: "2026-12", net: 91, mare: -3, garimpo: 94, gains: 107, losses: 16, closed: 5 });
+    // Às 23h30 de 30/11 em Brasília ainda é novembro, mesmo já sendo 1/12 em UTC.
+    const late = topSummary({ mare: { ...mare, daily }, pockets, garimpoTrades: gTrades, quote: "BRL", now: new Date("2026-12-01T02:30:00Z") });
+    assert.equal(late.month.key, "2026-11");
+    assert.equal(late.month.net, 120);
+  });
+
   test("sem todas as vendas no histórico, não inventa o acerto", () => {
     const s = topSummary({ mare, pockets, garimpoTrades: [], quote: "BRL", now });
     assert.equal(s.trades.winPct, null);

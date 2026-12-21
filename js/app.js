@@ -607,16 +607,21 @@ function renderKpis() {
   const hasMarePairs = pairList().some((p) => quoteOf(p.symbol));
   const q = hasMarePairs || !pockets.length ? mainQuote() : quoteOf(pockets[0].symbol) || "BRL";
   const sum = topSummary({
-    mare: { net: t.net, closed: t.closed, winning: t.winning, todayNet: ov.today.net, todayClosed: ov.today.closed, open: open.length, openPnl, priced, lastEventAt: ov.lastEventAt },
+    mare: { net: t.net, closed: t.closed, winning: t.winning, daily: ov.daily, todayNet: ov.today.net, todayClosed: ov.today.closed, open: open.length, openPnl, priced, lastEventAt: ov.lastEventAt },
     pockets,
     garimpoTrades: garimpoTrades(state.garimpoTimeline),
     quote: q,
   });
 
+  // O primeiro card é só do mês corrente, no horário de Brasília.
+  const mo = sum.month;
+  const monthName = monthLabel(mo.key);
+  const monthTitle = `Trades fechados de ${monthName}, do dia 1 até agora (horário de Brasília). Desde o começo: ${formatMoney(sum.closed.net, q, { signed: true })}.`;
+
   if (!sum.hasGarimpo) {
     const winPct = t.closed ? (t.winning / t.closed) * 100 : 0;
     els.kpis.replaceChildren(
-      kpi("i-wave", "Resultado fechado", formatMoney(t.net, q, { signed: true }), tone(t.net), `${formatMoney(t.gains, q)} ganhos · ${formatMoney(t.losses, q)} perdas`),
+      kpi("i-wave", `Resultado de ${monthName}`, formatMoney(mo.net, q, { signed: true }), tone(mo.net), mo.closed ? `${formatMoney(mo.gains, q)} ganhos · ${formatMoney(mo.losses, q)} perdas` : `Nenhum trade fechado em ${monthName}`, null, "", monthTitle),
       kpi("i-clock", "Hoje", formatMoney(ov.today.net, q, { signed: true }), tone(ov.today.net), ov.today.closed ? `${formatCount(ov.today.closed)} trades fechados hoje` : "Nenhum trade fechado hoje"),
       kpi("i-check", "Trades fechados", formatCount(t.closed), "", t.closed ? `${formatWinRate(t.winRate) || "—"} de acerto · ${t.winning} ganhos, ${t.losing} perdas` : "Ainda sem trade fechado", t.closed ? winPct : null),
       kpi("i-entry", "Posições abertas", formatCount(open.length), "", open.length ? (priced ? `Resultado aberto ${formatMoney(openPnl, q, { signed: true })}` : "Buscando preço…") : "Nenhuma posição aberta", null, priced ? tone(openPnl) : ""),
@@ -629,7 +634,6 @@ function renderKpis() {
   const money = (v) => formatMoney(v, q, { signed: true });
   const split = (a, b) => `Maré ${a} · Garimpo ${b}`;
   const slices = (n) => `${formatCount(n)} ${n === 1 ? "fatia" : "fatias"}`;
-  const c = sum.closed;
   const d = sum.today;
   const tr = sum.trades;
   const op = sum.open;
@@ -639,12 +643,20 @@ function renderKpis() {
       : `Buscando preço… · ${split(formatCount(op.mare), slices(op.garimpo))}`
     : "Nenhuma posição nem fatia aberta";
   els.kpis.replaceChildren(
-    kpi("i-wave", "Resultado fechado", money(c.net), tone(c.net), split(money(c.mare), money(c.garimpo)), null, "", "Maré: trades fechados. Garimpo: lucro das fatias já vendidas, sem o CDI do caixa."),
+    kpi("i-wave", `Resultado de ${monthName}`, money(mo.net), tone(mo.net), mo.closed ? split(money(mo.mare), money(mo.garimpo)) : `Nada fechado em ${monthName}`, null, "", `${monthTitle} Maré: trades fechados. Garimpo: fatias vendidas no mês, sem o CDI do caixa.`),
     kpi("i-clock", "Hoje", money(d.net), tone(d.net), d.closed ? split(money(d.mare), money(d.garimpo)) : "Nada fechado hoje", null, "", "Trades da Maré fechados hoje e fatias do Garimpo vendidas hoje (horário de Brasília)."),
     kpi("i-check", "Trades fechados", formatCount(tr.count), "", tr.count ? `${tr.winPct != null ? `${formatWinRate(tr.winPct / 100) || "—"} de acerto · ` : ""}${split(formatCount(tr.mare), `${formatCount(tr.garimpo)} ${tr.garimpo === 1 ? "venda" : "vendas"}`)}` : "Ainda sem trade nem venda de fatia", tr.winPct, "", "No Garimpo, cada fatia vendida conta como um trade fechado."),
     kpi("i-entry", "Posições abertas", formatCount(op.count), "", openDetail, null, op.priced ? tone(op.pnl) : "", "No Garimpo, cada fatia comprada conta como uma posição. O resultado aberto usa o preço de hoje."),
     kpi("i-pulse", "Última ordem ou trade", sum.last ? formatAgo(sum.last) : "—", "", sum.last ? formatWhen(sum.last) : "Nada gravado ainda", null, "", "A mais recente entre a Maré e as compras e vendas do Garimpo."),
   );
+}
+
+const MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+
+/** "2026-12" vira "dezembro". */
+function monthLabel(key) {
+  const m = Number(String(key || "").slice(5, 7));
+  return MONTHS[m - 1] || "este mês";
 }
 
 function kpi(icon, label, value, valueTone, detail, bar = null, detailTone = "", title = "") {
