@@ -1038,6 +1038,13 @@ function formatQty(v) {
   return v != null ? String(+Number(v).toFixed(8)).replace(".", ",") : "—";
 }
 
+/** Resultado em etiqueta à direita do título: "+R$ 322,90 · +10,76%", verde ou vermelho. */
+function resultChip(value, pct, q) {
+  const cls = value > 0 ? "chip-up" : value < 0 ? "chip-down" : "";
+  const text = `${formatMoney(value, q, { signed: true })}${pct != null ? ` · ${formatSignedPercent(pct)}` : ""}`;
+  return el("span", { class: `chip pos-result ${cls}`, title: value > 0 ? "Lucro" : value < 0 ? "Prejuízo" : "Empatado" }, text);
+}
+
 function sideChip(text, cls) {
   return el("span", { class: `chip chip-side ${cls}` }, text);
 }
@@ -1049,9 +1056,7 @@ function openPositionBlock(pos, price, q, info) {
   const value = pos.entryPrice != null && pos.quantity != null ? pos.entryPrice * pos.quantity : null;
   // A Maré sai no fechamento diário que cruza a banda da média (ou no stop).
   const exit = info?.position ? (short ? info.position.upper : info.position.lower) : null;
-  const profit = u && !pos.stale
-    ? el("span", { class: `right ${tone(u.value)}` }, `${u.value > 0 ? "lucro" : u.value < 0 ? "prejuízo" : "empatado"} ${formatMoney(Math.abs(u.value), q)} (${formatSignedPercent(u.pct)})`)
-    : null;
+  const profit = u && !pos.stale ? resultChip(u.value, u.pct, q) : null;
   const now = u && !pos.stale && value != null ? value + u.value : null;
   // Quanto um preço fica acima ou abaixo da entrada, do ponto de vista da posição.
   const vsEntry = (level) => {
@@ -1069,7 +1074,7 @@ function openPositionBlock(pos, price, q, info) {
     [short ? "Vendeu em" : "Comprou em", pos.since ? formatWhen(pos.since) : "—"],
   ];
   const kids = [
-    el("div", { class: "pair-block-title" }, [sideChip(short ? "Venda (short)" : "Compra", short ? "chip-down" : "chip-up"), "Posição aberta", profit]),
+    el("div", { class: "pair-block-title pos-title" }, [sideChip(short ? "Venda (short)" : "Compra", short ? "chip-down" : "chip-up"), el("span", { class: "pos-label" }, "Aberta"), profit]),
     factList(facts),
   ];
   if (pos.stale) kids.push(el("span", { class: "stale-note" }, [svg("i-alert"), STALE_TEXT[pos.staleReason] || "Talvez não exista mais."]));
@@ -1106,10 +1111,10 @@ function lastTradeBlock({ trade, entry }, q) {
     [short ? "Recomprou em" : "Vendeu em", trade.occurredAt ? formatWhen(trade.occurredAt) : "—"],
   ];
   return el("div", { class: "pair-block" }, [
-    el("div", { class: "pair-block-title" }, [
+    el("div", { class: "pair-block-title pos-title" }, [
       sideChip(short ? "Recompra" : "Venda", "chip-flat"),
-      "Última operação",
-      pnl != null ? el("span", { class: `right ${tone(pnl)}` }, `${pnl > 0 ? "lucro" : pnl < 0 ? "prejuízo" : "empatado"} ${formatMoney(Math.abs(pnl), q)}${trade.pnlPercent != null ? ` (${formatSignedPercent(trade.pnlPercent)})` : ""}`) : null,
+      el("span", { class: "pos-label" }, "Última"),
+      pnl != null ? resultChip(pnl, trade.pnlPercent, q) : null,
     ]),
     factList(facts),
   ]);

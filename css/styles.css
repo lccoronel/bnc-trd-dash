@@ -274,3 +274,6 @@ details.card > summary { cursor: pointer; font-weight: 800; }
   * { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
 .pair-block-title .chip-side { text-transform: none; letter-spacing: 0; font-size: 0.68rem; padding: 2px 8px; }
+.pos-title { flex-wrap: nowrap; min-width: 0; }
+.pos-title .pos-label { white-space: nowrap; }
+.pos-title .pos-result { margin-left: auto; text-transform: none; letter-spacing: 0; font-family: var(--mono); font-size: 0.72rem; padding: 2px 8px; white-space: nowrap; }
