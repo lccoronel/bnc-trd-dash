@@ -26,7 +26,7 @@ export const LIVE_ENDPOINTS = {
   timeline: "/api/v1/timeline",
 };
 
-export const SIGNAL_KINDS = ["regime", "news_brake", "cdi", "garimpo"];
+export const SIGNAL_KINDS = ["regime", "news_brake", "cdi", "garimpo", "mare"];
 /** O Garimpo fica fora da linha do tempo padrão da API; o painel pede à parte. */
 export const GARIMPO_KIND = "garimpo";
 export const EVENT_KINDS = ["order", "trade"];

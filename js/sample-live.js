@@ -446,6 +446,18 @@ export function sampleLive(now = new Date()) {
     });
   }
 
+  // Exemplo de par vendido na mão pelo painel: a Maré espera um novo cruzamento.
+  const sold = sims.find((s) => !s.position);
+  if (sold) {
+    signals.push({
+      id: `exemplo-mare-${sold.symbol}-manual`,
+      kind: "mare",
+      occurred_at: new Date(now.getTime() - 2 * 60 * 60 * 1000).toISOString(),
+      symbol: sold.symbol,
+      data: { action: "manual_sell", signal: "none", position: "cash", await_cross: true, price: "1", note: "Exemplo: venda manual pelo painel" },
+    });
+  }
+
   const garimpo = sampleGarimpo(now);
   signals.push(...garimpo.signals);
 
@@ -490,7 +502,7 @@ export function sampleLive(now = new Date()) {
       market: e.market,
       [e.type]: e,
     })),
-    ...signals.filter((s) => s.kind !== "garimpo").map((s) => ({ ...s, mode: "dry_run" })),
+    ...signals.filter((s) => s.kind !== "garimpo" && s.kind !== "mare").map((s) => ({ ...s, mode: "dry_run" })),
     ...garimpo.timeline,
   ].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at) || (a.id < b.id ? 1 : -1));
 

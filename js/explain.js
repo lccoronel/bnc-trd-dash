@@ -24,6 +24,7 @@ const BECAUSE = {
   stop: "porque bateu o stop (a proteção contra perda)",
   take_profit: "porque chegou no alvo (o take profit, o ponto de lucro combinado)",
   signal: "porque a estratégia pediu a saída (um sinal, não foi o stop nem o alvo)",
+  manual: "porque você pediu a venda no painel (venda manual)",
   flatten: "porque o bot zerou na hora (a proteção contra perda não entrou)",
   exchange: "porque a posição sumiu na corretora (em geral o stop executou lá)",
 };
@@ -32,6 +33,7 @@ const REASON_NAME = {
   stop: "stop (proteção contra perda)",
   take_profit: "alvo de lucro (take profit)",
   signal: "sinal da estratégia",
+  manual: "venda manual pelo painel",
   flatten: "zeragem de emergência",
   exchange: "sumiu na corretora",
 };
@@ -40,11 +42,12 @@ const REASON_WEIGHT = {
   stop: "o stop (a proteção contra perda)",
   take_profit: "o alvo de lucro (take profit)",
   signal: "a saída pedida pela estratégia (o sinal)",
+  manual: "a venda manual que você pediu no painel",
   flatten: "a zeragem de emergência",
   exchange: "a posição que sumiu na corretora",
 };
 
-const REASON_ORDER = ["stop", "take_profit", "signal", "flatten", "exchange"];
+const REASON_ORDER = ["stop", "take_profit", "signal", "manual", "flatten", "exchange"];
 
 const DEAD_STATUS = new Set(["REJECTED", "CANCELED", "CANCELLED", "EXPIRED", "EXPIRED_IN_MATCH"]);
 const CONFIRMED_STATUS = new Set(["FILLED", "SIMULATED", "PARTIALLY_FILLED", "CLOSED"]);
