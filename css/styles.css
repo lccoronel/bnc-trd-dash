@@ -277,3 +277,17 @@ details.card > summary { cursor: pointer; font-weight: 800; }
 .pos-title { flex-wrap: nowrap; min-width: 0; }
 .pos-title .pos-label { white-space: nowrap; }
 .pos-title .pos-result { margin-left: auto; text-transform: none; letter-spacing: 0; font-family: var(--mono); font-size: 0.72rem; padding: 2px 8px; white-space: nowrap; }
+.stat-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 2px; }
+.stat-strip .stat { display: grid; justify-items: center; gap: 1px; padding: 4px 2px; }
+.stat-strip .stat + .stat { border-left: 1px solid var(--line); }
+.stat-strip strong { font-family: var(--mono); font-size: 1.05rem; font-weight: 500; }
+.stat-strip span { color: var(--faint); font-size: 0.72rem; }
+.range { display: grid; gap: 5px; margin-top: 4px; }
+.range-ends { display: flex; justify-content: space-between; gap: 8px; }
+.range-ends span { display: grid; }
+.range-ends span:last-child { text-align: right; }
+.range-ends small { color: var(--faint); font-size: 0.7rem; }
+.range-ends b { font-family: var(--mono); font-weight: 500; font-size: 0.86rem; }
+.range-bar { display: flex; height: 6px; border-radius: 3px; overflow: hidden; background: var(--bg-inset); }
+.range-bar .loss-part { background: var(--loss); opacity: 0.75; }
+.range-bar .gain-part { background: var(--gain); opacity: 0.75; margin-left: auto; }

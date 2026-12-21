@@ -769,15 +769,7 @@ function pairCard(pair) {
   blocks.push(
     el("div", { class: "pair-block" }, [
       el("div", { class: "pair-block-title" }, [svg("i-check"), "Resultado fechado", el("span", { class: `right ${tone(t.net)}` }, t.closed ? formatMoney(t.net, q, { signed: true }) : "—")]),
-      t.closed
-        ? factList([
-            ["Trades", formatCount(t.closed)],
-            ["Acerto", formatWinRate(t.winRate) || "—"],
-            ["Melhor", el("span", { class: tone(pair.best) }, formatMoney(pair.best, q, { signed: true }))],
-            ["Pior", el("span", { class: tone(pair.worst) }, formatMoney(pair.worst, q, { signed: true }))],
-            ["Último trade", pair.lastTradeAt ? formatAgo(pair.lastTradeAt) : "—"],
-          ])
-        : el("span", { class: "faint" }, "Nenhum trade fechado neste par."),
+      ...(t.closed ? closedStats(t, pair, q) : [el("span", { class: "faint" }, "Nenhum trade fechado neste par.")]),
     ]),
   );
 
@@ -1126,6 +1118,36 @@ function lastTradeBlock({ trade, entry }, q) {
     ]),
     factList(facts),
   ]);
+}
+
+/**
+ * Resultado fechado do par: uma faixa com três números (trades, acerto, último)
+ * e, embaixo, o pior e o melhor trade nas pontas de uma barra.
+ */
+function closedStats(t, pair, q) {
+  const stat = (value, label, cls = "") => el("div", { class: "stat" }, [el("strong", { class: cls }, value), el("span", {}, label)]);
+  const win = t.winRate != null ? t.winRate * 100 : null;
+  const strip = el("div", { class: "stat-strip" }, [
+    stat(formatCount(t.closed), t.closed === 1 ? "trade" : "trades"),
+    stat(formatWinRate(t.winRate) || "—", "acerto", win == null ? "" : win >= 50 ? "gain" : "loss"),
+    stat(pair.lastTradeAt ? formatAgo(pair.lastTradeAt).replace(/^há /, "") : "—", "desde o último"),
+  ]);
+  const worst = pair.worst ?? 0;
+  const best = pair.best ?? 0;
+  const span = Math.abs(worst) + Math.abs(best) || 1;
+  const lossW = (Math.abs(Math.min(worst, 0)) / span) * 100;
+  const gainW = (Math.max(best, 0) / span) * 100;
+  const range = el("div", { class: "range" }, [
+    el("div", { class: "range-ends" }, [
+      el("span", {}, [el("small", {}, "pior"), el("b", { class: tone(worst) }, formatMoney(worst, q, { signed: true }))]),
+      el("span", {}, [el("small", {}, "melhor"), el("b", { class: tone(best) }, formatMoney(best, q, { signed: true }))]),
+    ]),
+    el("div", { class: "range-bar", "aria-hidden": "true" }, [
+      el("i", { class: "loss-part", style: `width:${lossW.toFixed(1)}%` }),
+      el("i", { class: "gain-part", style: `width:${gainW.toFixed(1)}%` }),
+    ]),
+  ]);
+  return [strip, range];
 }
 
 function factList(facts) {
