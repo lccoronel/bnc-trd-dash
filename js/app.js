@@ -4,7 +4,7 @@
  */
 import { normalizeBaseUrl } from "./api.js";
 import { INTERVALS, ZONE_TEXT, bandPosition, band, fetchKlines, markersFor, planFor, sma } from "./chart-math.js";
-import { GLOSSARY, brasiliaDayKey, commitUrl, shortCommit } from "./explain.js";
+import { GLOSSARY, brasiliaDayKey, versionLabel } from "./explain.js";
 import {
   formatAgo,
   formatCloseReason,
@@ -531,10 +531,8 @@ function renderStatus() {
   }
   nodes.push(chip(formatMode(ov.mode), "chip-accent", "i-cpu"));
   if (inst) {
-    const commit = shortCommit(inst.commit) || shortCommit(inst.version);
-    const url = commitUrl(inst.commit) || commitUrl(inst.version);
-    const label = inst.version && inst.version !== commit ? `${inst.version}${commit ? ` · ${commit}` : ""}` : commit || inst.version || "versão ?";
-    nodes.push(url ? el("span", { class: "chip" }, [el("a", { href: url, target: "_blank", rel: "noopener" }, label)]) : chip(label));
+    const v = versionLabel(inst);
+    nodes.push(v.url ? el("span", { class: "chip", title: v.title || null }, [el("a", { href: v.url, target: "_blank", rel: "noopener" }, v.label)]) : chip(v.label, "", "", v.title));
     if (ov.online && inst.startedAt) nodes.push(chip(`rodando ${formatDuration(now - inst.startedAt) || "agora"}`, "", "i-clock"));
     if (ov.online) nodes.push(chip(`último sinal ${formatAgo(inst.lastSeen, now)}`, "", "i-pulse"));
   }

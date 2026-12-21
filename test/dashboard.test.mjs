@@ -30,6 +30,7 @@ import {
   entryOrderForTrade,
   isInstanceOnline,
   shortCommit,
+  versionLabel,
 } from "../js/explain.js";
 import { formatAgo, formatDuration, formatQuoteMagnitude, formatTime, formatWinRate } from "../js/format.js";
 import { sampleOrders, sampleStatus, sampleSummary, sampleTrades } from "../js/sample-data.js";
@@ -483,6 +484,21 @@ describe("status e horário", () => {
     assert.equal(shortCommit(sampleStatus(now).instances[0].commit), "a1b2c3d");
     assert.equal(commitUrl("a1b2c3d4e5f67890"), "https://github.com/lccoronel/bnc-trd/commit/a1b2c3d4e5f67890");
     assert.equal(commitUrl("main"), "");
+  });
+
+  it("mostra a tag da imagem no topo e deixa o commit no texto de passar o mouse", () => {
+    const full = "acc490f0123456789abcdef0123456789abcdef0";
+    const tagged = versionLabel({ version: "v0.1.3", commit: full });
+    assert.equal(tagged.label, "v0.1.3");
+    assert.equal(tagged.title, "Imagem v0.1.3 · commit acc490f");
+    assert.equal(tagged.url, `https://github.com/lccoronel/bnc-trd/commit/${full}`);
+    assert.equal(versionLabel({ version: "1.2.3", commit: "" }).label, "v1.2.3");
+    assert.equal(versionLabel({ version: "1.2.3", commit: "" }).url, "");
+    const old = versionLabel({ version: "acc490f", commit: full });
+    assert.equal(old.label, "acc490f");
+    assert.equal(old.title, "Commit acc490f");
+    assert.deepEqual(versionLabel({ version: "dev", commit: "dev" }), { label: "dev", title: "", url: "" });
+    assert.equal(versionLabel({}).label, "versão ?");
   });
 
   it("não derruba ordens nem trades se o status vier 404 ou vazio", async () => {
