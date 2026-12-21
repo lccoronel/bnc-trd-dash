@@ -273,3 +273,4 @@ details.card > summary { cursor: pointer; font-weight: 800; }
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+.pair-block-title .chip-side { text-transform: none; letter-spacing: 0; font-size: 0.68rem; padding: 2px 8px; }

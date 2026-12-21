@@ -741,26 +741,14 @@ function pairCard(pair) {
   if (!active) chips.push(chip("Fora da configuração atual", "chip-warn", "i-info"));
 
   const blocks = [];
-  if (pos) {
-    const u = unrealized(pos, price);
-    const facts = [
-      ["Entrada", formatQuotePrice(pos.entryPrice)],
-      ["Stop", pos.stopPrice != null ? formatQuotePrice(pos.stopPrice) : "—"],
-      ["Quantidade", pos.quantity != null ? String(+pos.quantity.toFixed(8)).replace(".", ",") : "—"],
-      ["Desde", pos.since ? formatWhen(pos.since) : "—"],
-    ];
-    const kids = [
-      el("div", { class: "pair-block-title" }, [svg(pos.positionSide === "short" ? "i-exit" : "i-entry"), pos.positionSide === "short" ? "Vendido (short)" : "Comprado (long)", el("span", { class: `right ${pos.stale ? "faint" : tone(u?.value)}` }, u && !pos.stale ? `${formatMoney(u.value, q, { signed: true })} (${formatSignedPercent(u.pct)})` : "")]),
-      factList(facts),
-    ];
-    if (pos.stopPrice != null && price != null) kids.push(el("span", { class: "faint" }, `Stop a ${formatSignedPercent(((pos.stopPrice - price) / price) * 100)} do preço atual.`));
-    if (pos.stale) kids.push(el("span", { class: "stale-note" }, [svg("i-alert"), STALE_TEXT[pos.staleReason] || "Talvez não exista mais."]));
-    blocks.push(el("div", { class: `pair-block${pos.stale ? " stale" : ""}` }, kids));
-  } else {
+  const info = active ? bandInfo(pair) : null;
+  if (pos) blocks.push(openPositionBlock(pos, price, q, info));
+  const last = lastTradeFor(pair.symbol);
+  if (!pos && last) blocks.push(lastTradeBlock(last, q));
+  if (!pos) {
     blocks.push(el("div", { class: "pair-block" }, [el("div", { class: "pair-block-title" }, [svg("i-shield"), "Fora do mercado"]), el("span", { class: "faint" }, active ? "Sem posição aberta. O bot espera o sinal de entrada." : "Sem posição aberta.")]));
   }
 
-  const info = active ? bandInfo(pair) : null;
   if (info?.position) {
     const p = info.position;
     const x = Math.max(3, Math.min(97, 50 + (p.distancePct / Math.max(info.plan.bandPct, 0.1)) * 17));
@@ -1042,6 +1030,81 @@ function plainPercent(value) {
 function formatDay(day) {
   const [y, m, d] = String(day).slice(0, 10).split("-");
   return y && m && d ? `${d}/${m}/${y.slice(2)}` : String(day);
+}
+
+/* ---------- posição da Maré: aberta e última fechada ---------- */
+
+function formatQty(v) {
+  return v != null ? String(+Number(v).toFixed(8)).replace(".", ",") : "—";
+}
+
+function sideChip(text, cls) {
+  return el("span", { class: `chip chip-side ${cls}` }, text);
+}
+
+/** Posição aberta: o que comprou, por quanto vende, lucro agora, stop, quantidade e quando comprou. */
+function openPositionBlock(pos, price, q, info) {
+  const short = pos.positionSide === "short";
+  const u = unrealized(pos, price);
+  const value = pos.entryPrice != null && pos.quantity != null ? pos.entryPrice * pos.quantity : null;
+  // A Maré sai no fechamento diário que cruza a banda da média (ou no stop).
+  const exit = info?.position ? (short ? info.position.upper : info.position.lower) : null;
+  const profit = u && !pos.stale
+    ? el("span", { class: `right ${tone(u.value)}` }, `${u.value > 0 ? "lucro" : u.value < 0 ? "prejuízo" : "empatado"} ${formatMoney(Math.abs(u.value), q)} (${formatSignedPercent(u.pct)})`)
+    : null;
+  const facts = [
+    [short ? "Vendeu a" : "Comprou a", formatQuotePrice(pos.entryPrice)],
+    ["Valor", value != null ? formatMoney(value, q) : "—"],
+    [short ? "Recompra se fechar acima de" : "Vende se fechar abaixo de", exit != null ? formatQuotePrice(exit) : "—"],
+    ["Stop", pos.stopPrice != null ? formatQuotePrice(pos.stopPrice) : "—"],
+    ["Quantidade", formatQty(pos.quantity)],
+    [short ? "Vendeu em" : "Comprou em", pos.since ? formatWhen(pos.since) : "—"],
+  ];
+  const kids = [
+    el("div", { class: "pair-block-title" }, [sideChip(short ? "Venda (short)" : "Compra", short ? "chip-down" : "chip-up"), "Posição aberta", profit]),
+    factList(facts),
+    el("span", { class: "faint" }, `O lucro usa o preço de agora${exit != null ? ". A venda é no fechamento diário (21h de Brasília)" : ""}${pos.stopPrice != null ? ", ou antes, se o preço tocar o stop" : ""}.`),
+  ];
+  if (pos.stale) kids.push(el("span", { class: "stale-note" }, [svg("i-alert"), STALE_TEXT[pos.staleReason] || "Talvez não exista mais."]));
+  return el("div", { class: `pair-block${pos.stale ? " stale" : ""}` }, kids);
+}
+
+/** Último trade fechado do par, com a ordem de entrada para saber quando comprou e o stop. */
+function lastTradeFor(symbol) {
+  let trade = null;
+  for (const item of state.timeline) {
+    if (item.kind !== "trade" || item.record?.symbol !== symbol) continue;
+    if (!trade || (item.record.occurredAt?.getTime() ?? 0) > (trade.occurredAt?.getTime() ?? 0)) trade = item.record;
+  }
+  if (!trade) return null;
+  let entry = null;
+  if (trade.entryClientOrderId) {
+    for (const item of state.timeline) {
+      if (item.kind === "order" && item.record?.clientOrderId === trade.entryClientOrderId) entry = item.record;
+    }
+  }
+  return { trade, entry };
+}
+
+function lastTradeBlock({ trade, entry }, q) {
+  const short = String(trade.positionSide || "").toLowerCase() === "short";
+  const pnl = trade.pnlQuote;
+  const facts = [
+    [short ? "Vendeu a" : "Comprou a", formatQuotePrice(trade.entryPrice)],
+    [short ? "Recomprou a" : "Vendeu a", formatQuotePrice(trade.exitPrice)],
+    ["Stop", entry?.stopPrice != null ? formatQuotePrice(entry.stopPrice) : "—"],
+    ["Quantidade", formatQty(trade.quantity)],
+    [short ? "Vendeu em" : "Comprou em", entry?.occurredAt ? formatWhen(entry.occurredAt) : "—"],
+    [short ? "Recomprou em" : "Vendeu em", trade.occurredAt ? formatWhen(trade.occurredAt) : "—"],
+  ];
+  return el("div", { class: "pair-block" }, [
+    el("div", { class: "pair-block-title" }, [
+      sideChip(short ? "Recompra" : "Venda", "chip-flat"),
+      "Última operação",
+      pnl != null ? el("span", { class: `right ${tone(pnl)}` }, `${pnl > 0 ? "lucro" : pnl < 0 ? "prejuízo" : "empatado"} ${formatMoney(Math.abs(pnl), q)}${trade.pnlPercent != null ? ` (${formatSignedPercent(trade.pnlPercent)})` : ""}`) : null,
+    ]),
+    factList(facts),
+  ]);
 }
 
 function factList(facts) {
