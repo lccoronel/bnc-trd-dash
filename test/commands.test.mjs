@@ -131,3 +131,28 @@ describe("venda manual da Maré", () => {
     assert.equal(commandStatusText({ kind: "garimpo_sell", status: "done" }), "Fatia vendida.");
   });
 });
+
+describe("valor de cada compra", () => {
+  test("monta o pedido order_size e confere o valor digitado", async () => {
+    const { checkOrderSize, orderSizeRequestBody, postOrderSizeCommand, commandStatusText } = await import("../js/commands.js");
+    assert.deepEqual(orderSizeRequestBody({ mode: "dry_run", module: "garimpo", value: 350.555 }), { kind: "order_size", mode: "dry_run", module: "garimpo", value_quote: 350.56, confirm: true });
+    assert.deepEqual(checkOrderSize("1.250,50", 2000), { value: 1250.5 });
+    assert.deepEqual(checkOrderSize("350.5", 2000), { value: 350.5 });
+    assert.match(checkOrderSize("5", 2000).error, /mínimo/);
+    assert.match(checkOrderSize("2500", 2000).error, /caixa/);
+    assert.match(checkOrderSize("", 2000).error, /Digite/);
+    let sent = null;
+    const impl = async (url, init) => {
+      sent = { url, init };
+      return { ok: true, status: 201, json: async () => ({ command: { id: "cmd-v1", kind: "order_size", status: "pending", module: "mare", value_quote: "250.00", slice_id: "mare", symbol: "" } }) };
+    };
+    const c = await postOrderSizeCommand("https://api.test/", "chave", { id: "cmd-v1", mode: "dry_run", module: "mare", value: 250 }, { fetchImpl: impl });
+    assert.equal(sent.url, "https://api.test/api/v1/commands");
+    assert.equal(sent.init.headers["Idempotency-Key"], "cmd-v1");
+    assert.deepEqual(JSON.parse(sent.init.body), { kind: "order_size", mode: "dry_run", module: "mare", value_quote: 250, confirm: true });
+    assert.equal(c.module, "mare");
+    assert.equal(c.valueQuote, 250);
+    assert.equal(commandStatusText({ kind: "order_size", status: "done" }), "Valor trocado.");
+    assert.match(commandStatusText({ kind: "order_size", status: "expired" }), /valor não mudou/);
+  });
+});
