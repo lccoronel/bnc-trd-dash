@@ -135,8 +135,10 @@ h3 { margin: 0; font-size: 0.92rem; font-weight: 700; color: var(--muted); }
 .kpi-label .icon { width: 15px; height: 15px; }
 .kpi-value { font-family: var(--mono); font-size: 1.45rem; font-weight: 500; letter-spacing: -0.02em; }
 .kpi-detail { color: var(--muted); font-size: 0.83rem; }
-.kpi-split { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 3px; }
-.kpi-split .chip { font-size: 0.68rem; padding: 2px 7px; }
+.kpi-split { display: flex; flex-wrap: nowrap; gap: 5px; margin-top: 3px; min-width: 0; }
+.kpi-split .chip { font-size: 0.68rem; padding: 2px 7px; flex: 0 1 auto; min-width: 0; }
+.kpi-split .chip-text { overflow: hidden; text-overflow: ellipsis; }
+.kpi { min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .kpi-bar { height: 5px; border-radius: 3px; background: var(--loss-bg); overflow: hidden; margin-top: 4px; }
 .kpi-bar span { display: block; height: 100%; background: var(--gain); }
 

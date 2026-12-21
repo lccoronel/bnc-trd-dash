@@ -654,7 +654,8 @@ function renderKpis() {
 /** Etiqueta com o total de um módulo: verde se positivo, vermelha se negativo, neutra no zero. */
 function moduleChip(name, value, money) {
   const cls = value > 0 ? "chip-up" : value < 0 ? "chip-down" : "";
-  return chip(`${name} ${money(value)}`, cls);
+  const text = `${name} ${money(value)}`;
+  return el("span", { class: `chip ${cls}`, title: text }, el("span", { class: "chip-text" }, text));
 }
 
 const MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
