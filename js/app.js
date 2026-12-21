@@ -1071,10 +1071,10 @@ function openPositionBlock(pos, price, q, info) {
   const kids = [
     el("div", { class: "pair-block-title" }, [sideChip(short ? "Venda (short)" : "Compra", short ? "chip-down" : "chip-up"), "Posição aberta", profit]),
     factList(facts),
-    el("span", { class: "faint" }, `Não há preço-alvo: a Maré vende no fechamento diário (21h de Brasília) que ficar abaixo desse nível${pos.stopPrice != null ? ", ou antes, se o preço tocar o stop" : ""}. O nível sobe junto com a média. Entre parênteses, a distância do preço de compra.`),
   ];
   if (pos.stale) kids.push(el("span", { class: "stale-note" }, [svg("i-alert"), STALE_TEXT[pos.staleReason] || "Talvez não exista mais."]));
-  return el("div", { class: `pair-block${pos.stale ? " stale" : ""}` }, kids);
+  const hint = `Não há preço-alvo: a Maré vende no fechamento diário (21h de Brasília) que ficar abaixo do nível de venda${pos.stopPrice != null ? ", ou antes, se o preço tocar o stop" : ""}. O nível sobe junto com a média. Entre parênteses, a distância do preço de compra.`;
+  return el("div", { class: `pair-block${pos.stale ? " stale" : ""}`, title: hint }, kids);
 }
 
 /** Último trade fechado do par, com a ordem de entrada para saber quando comprou e o stop. */
