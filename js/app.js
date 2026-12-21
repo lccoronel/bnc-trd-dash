@@ -680,6 +680,14 @@ function coinBadge(symbol) {
   return el("span", { class: `coin${glyph ? " coin-glyph" : ""}`, "data-asset": asset, title: asset }, glyph || asset.slice(0, 4));
 }
 
+// O bot só simula o CDI (nada é aplicado). Os cards de CDI aparecem só quando
+// o rendimento for de verdade: na Maré, quando o sinal disser simulated: false.
+function cdiIsReal(d) {
+  return Boolean(d) && d.simulated === false;
+}
+// O Garimpo não manda essa marca; enquanto for simulado, o CDI dele fica escondido.
+const GARIMPO_CDI_REAL = false;
+
 const MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
 
 /** "2026-12" vira "dezembro". */
@@ -773,13 +781,12 @@ function pairCard(pair) {
     ]),
   );
 
+  // CDI só aparece quando for rendimento de verdade. Hoje o bot só simula, então fica escondido.
   const cdi = sigs.cdi?.data;
-  blocks.push(
+  if (cdiIsReal(cdi)) blocks.push(
     el("div", { class: "pair-block" }, [
-      el("div", { class: "pair-block-title" }, [svg("i-coins"), "CDI simulado", el("span", { class: "right gain" }, cdi?.accrued_quote != null ? formatMoney(cdi.accrued_quote, cdi.quote || q, { signed: true }) : "")]),
-      cdi
-        ? el("span", { class: "faint" }, `${cdi.idle_quote != null ? `${formatMoney(cdi.idle_quote, cdi.quote || q)} parados` : ""}${cdi.annual_rate_pct ? ` · ${String(cdi.annual_rate_pct).replace(".", ",")}% ao ano` : ""} · conta à parte, fora do resultado dos trades.`)
-        : el("span", { class: "waiting" }, "Aguardando o bot mandar o rendimento do dinheiro parado."),
+      el("div", { class: "pair-block-title" }, [svg("i-coins"), "CDI", el("span", { class: "right gain" }, cdi?.accrued_quote != null ? formatMoney(cdi.accrued_quote, cdi.quote || q, { signed: true }) : "")]),
+      el("span", { class: "faint" }, `${cdi?.idle_quote != null ? `${formatMoney(cdi.idle_quote, cdi.quote || q)} parados` : ""}${cdi?.annual_rate_pct ? ` · ${String(cdi.annual_rate_pct).replace(".", ",")}% ao ano` : ""} · conta à parte, fora do resultado dos trades.`),
     ]),
   );
 
@@ -814,8 +821,8 @@ function renderGarimpo() {
     ...totals.flatMap((t) => [
       kpi("i-coins", `Bolsos (${t.pairs} ${t.pairs === 1 ? "moeda" : "moedas"})`, formatMoney(t.equity, t.quote), "", `Começou com ${formatMoney(t.capital, t.quote)}`),
       kpi("i-wave", "Resultado do Garimpo", formatMoney(t.result, t.quote, { signed: true }), tone(t.result), t.resultPct != null ? `${formatSignedPercent(t.resultPct)} sobre o capital, com as fatias a preço de hoje` : ""),
-      kpi("i-check", "Lucro já vendido", formatMoney(t.realized, t.quote, { signed: true }), tone(t.realized), `${formatCount(t.closedSlices)} ${t.closedSlices === 1 ? "fatia vendida" : "fatias vendidas"} · ${formatCount(t.openSlices)} ${t.openSlices === 1 ? "aberta" : "abertas"}`),
-      kpi("i-clock", "CDI do caixa", formatMoney(t.cdi, t.quote, { signed: true }), t.cdi ? "gain" : "", `Taxas pagas ${formatMoney(t.fees, t.quote)}`),
+      kpi("i-check", "Lucro já vendido", formatMoney(t.realized, t.quote, { signed: true }), tone(t.realized), `${formatCount(t.closedSlices)} ${t.closedSlices === 1 ? "fatia vendida" : "fatias vendidas"} · ${formatCount(t.openSlices)} ${t.openSlices === 1 ? "aberta" : "abertas"} · taxas ${formatMoney(t.fees, t.quote)}`),
+      GARIMPO_CDI_REAL ? kpi("i-clock", "CDI do caixa", formatMoney(t.cdi, t.quote, { signed: true }), t.cdi ? "gain" : "", `Taxas pagas ${formatMoney(t.fees, t.quote)}`) : null,
     ]),
   );
   state.pockets = pockets;
@@ -866,7 +873,7 @@ function pocketCard(p) {
   blocks.push(
     el("div", { class: "pair-block" }, [
       el("div", { class: "pair-block-title" }, [svg("i-coins"), "Caixa do bolso", el("span", { class: "right" }, formatMoney(p.cash, q))]),
-      el("span", { class: "faint" }, `Lucro vendido ${formatMoney(p.realized, q, { signed: true })} · CDI ${formatMoney(p.cdi, q, { signed: true })} · taxas ${formatMoney(p.fees, q)}${p.at ? ` · atualizado ${formatAgo(p.at)}` : ""}`),
+      el("span", { class: "faint" }, `Lucro vendido ${formatMoney(p.realized, q, { signed: true })}${GARIMPO_CDI_REAL ? ` · CDI ${formatMoney(p.cdi, q, { signed: true })}` : ""} · taxas ${formatMoney(p.fees, q)}${p.at ? ` · atualizado ${formatAgo(p.at)}` : ""}`),
     ]),
   );
   return el("article", { class: "pair pocket", "data-symbol": p.symbol }, [head, el("div", { class: "pair-chips" }, chips), ...blocks]);
