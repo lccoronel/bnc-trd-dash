@@ -643,12 +643,18 @@ function renderKpis() {
       : `Buscando preço… · ${split(formatCount(op.mare), slices(op.garimpo))}`
     : "Nenhuma posição nem fatia aberta";
   els.kpis.replaceChildren(
-    kpi("i-wave", `Resultado de ${monthName}`, money(mo.net), tone(mo.net), mo.closed ? split(money(mo.mare), money(mo.garimpo)) : `Nada fechado em ${monthName}`, null, "", `${monthTitle} Maré: trades fechados. Garimpo: fatias vendidas no mês, sem o CDI do caixa.`),
+    kpi("i-wave", `Resultado de ${monthName}`, money(mo.net), tone(mo.net), el("span", { class: "kpi-split" }, [moduleChip("Maré", mo.mare, money), moduleChip("Garimpo", mo.garimpo, money)]), null, "", `${monthTitle} Maré: trades fechados. Garimpo: fatias vendidas no mês, sem o CDI do caixa.`),
     kpi("i-clock", "Hoje", money(d.net), tone(d.net), d.closed ? split(money(d.mare), money(d.garimpo)) : "Nada fechado hoje", null, "", "Trades da Maré fechados hoje e fatias do Garimpo vendidas hoje (horário de Brasília)."),
     kpi("i-check", "Trades fechados", formatCount(tr.count), "", tr.count ? `${tr.winPct != null ? `${formatWinRate(tr.winPct / 100) || "—"} de acerto · ` : ""}${split(formatCount(tr.mare), `${formatCount(tr.garimpo)} ${tr.garimpo === 1 ? "venda" : "vendas"}`)}` : "Ainda sem trade nem venda de fatia", tr.winPct, "", "No Garimpo, cada fatia vendida conta como um trade fechado."),
     kpi("i-entry", "Posições abertas", formatCount(op.count), "", openDetail, null, op.priced ? tone(op.pnl) : "", "No Garimpo, cada fatia comprada conta como uma posição. O resultado aberto usa o preço de hoje."),
     kpi("i-pulse", "Última ordem ou trade", sum.last ? formatAgo(sum.last) : "—", "", sum.last ? formatWhen(sum.last) : "Nada gravado ainda", null, "", "A mais recente entre a Maré e as compras e vendas do Garimpo."),
   );
+}
+
+/** Etiqueta com o total de um módulo: verde se positivo, vermelha se negativo, neutra no zero. */
+function moduleChip(name, value, money) {
+  const cls = value > 0 ? "chip-up" : value < 0 ? "chip-down" : "";
+  return chip(`${name} ${money(value)}`, cls);
 }
 
 const MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
