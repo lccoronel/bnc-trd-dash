@@ -625,7 +625,7 @@ function renderKpis() {
       kpi("i-clock", "Hoje", formatMoney(ov.today.net, q, { signed: true }), tone(ov.today.net), ov.today.closed ? `${formatCount(ov.today.closed)} trades fechados hoje` : "Nenhum trade fechado hoje"),
       kpi("i-check", "Trades fechados", formatCount(t.closed), "", t.closed ? `${formatWinRate(t.winRate) || "—"} de acerto · ${t.winning} ganhos, ${t.losing} perdas` : "Ainda sem trade fechado", t.closed ? winPct : null),
       kpi("i-entry", "Posições abertas", formatCount(open.length), "", open.length ? (priced ? `Resultado aberto ${formatMoney(openPnl, q, { signed: true })}` : "Buscando preço…") : "Nenhuma posição aberta", null, priced ? tone(openPnl) : ""),
-      kpi("i-pulse", "Última ordem ou trade", ov.lastEventAt ? formatAgo(ov.lastEventAt) : "—", "", ov.lastEventAt ? formatWhen(ov.lastEventAt) : "Nada gravado ainda"),
+      kpi("i-pulse", "Última atividade", ov.lastEventAt ? formatAgo(ov.lastEventAt) : "—", "", ov.lastEventAt ? formatWhen(ov.lastEventAt) : "Nada gravado ainda"),
     );
     return;
   }
@@ -646,7 +646,7 @@ function renderKpis() {
     kpi("i-clock", "Hoje", money(d.net), tone(d.net), el("span", { class: "kpi-split" }, [moduleChip("Maré", d.mare, money), moduleChip("Garimpo", d.garimpo, money)]), null, "", "Trades da Maré fechados hoje e fatias do Garimpo vendidas hoje (horário de Brasília)."),
     kpi("i-check", "Trades fechados", [formatCount(tr.count), winChip(tr.winPct)], "with-chip", el("span", { class: "kpi-split" }, [countChip("Maré", tr.mare), countChip("Garimpo", tr.garimpo)]), tr.winPct, "", "No Garimpo, cada fatia vendida conta como um trade fechado. O acerto conta os trades e as vendas que fecharam no lucro."),
     kpi("i-entry", "Posições abertas", [formatCount(op.count), openChip], "with-chip", el("span", { class: "kpi-split" }, [countChip("Maré", op.mare, "posição aberta", "posições abertas"), countChip("Garimpo", op.garimpo, "fatia aberta", "fatias abertas")]), null, "", "No Garimpo, cada fatia comprada conta como uma posição. O resultado aberto usa o preço de hoje."),
-    kpi("i-pulse", "Última ordem ou trade", sum.last ? formatAgo(sum.last) : "—", "", el("span", { class: "kpi-split" }, [whenChip("Maré", sum.lastMare), whenChip("Garimpo", sum.lastGarimpo)]), null, "", "O número grande é a mais recente das duas. Maré: última ordem ou trade. Garimpo: última compra ou venda de fatia."),
+    kpi("i-pulse", "Última atividade", sum.last ? formatAgo(sum.last) : "—", "", el("span", { class: "kpi-split" }, [whenChip("Maré", sum.lastMare), whenChip("Garimpo", sum.lastGarimpo)]), null, "", "O número grande é a mais recente das duas. Maré: última ordem ou trade. Garimpo: última compra ou venda de fatia."),
   );
 }
 

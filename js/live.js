@@ -652,7 +652,7 @@ export function garimpoTrades(items) {
  * - Hoje: resultado da Maré hoje + vendas de fatia do Garimpo com dia de hoje (Brasília).
  * - Trades fechados: trades da Maré + fatias vendidas do Garimpo.
  * - Posições abertas: posições da Maré + fatias abertas do Garimpo, com o resultado aberto a preço de hoje.
- * - Última ordem ou trade: a mais recente entre a Maré e as compras e vendas do Garimpo.
+ * - Última atividade: a mais recente entre a Maré e as compras e vendas do Garimpo.
  */
 export function topSummary({ mare = {}, pockets = [], garimpoTrades: gTrades = [], quote = "BRL", now = new Date() } = {}) {
   const mine = (pockets || []).filter((p) => (quoteOf(p.symbol) || "BRL") === quote);
