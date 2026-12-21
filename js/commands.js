@@ -1,0 +1,244 @@
+/**
+ * Pedidos do painel para o bot. Hoje só um: vender agora uma fatia aberta do
+ * Garimpo. O painel deixa o pedido na API; o bot pergunta à API a cada 15 s,
+ * pega o pedido, vende no preço daquele momento e responde.
+ *
+ *   POST /api/v1/commands        (chave do painel; Idempotency-Key = id do pedido)
+ *   GET  /api/v1/commands/{id}   (chave do painel)
+ *
+ * A chave do painel (COMMAND_TOKEN na Vercel) é digitada pelo dono e fica só
+ * neste navegador. Nunca vai para o código nem para o link.
+ */
+
+export const COMMAND_KEY_STORAGE = "bnc-trd-dash.commandKey";
+export const COMMANDS_PATH = "/api/v1/commands";
+export const GARIMPO_SELL = "garimpo_sell";
+/** Taxa por lado que o bot usa no Garimpo (0,1%). */
+export const GARIMPO_FEE_RATE = 0.001;
+/** No ao vivo, o dono digita esta palavra para confirmar. */
+export const LIVE_CONFIRM_WORD = "VENDER";
+/** O pedido vence na API em 10 minutos; o painel espera um pouco mais. */
+export const WAIT_LIMIT_MS = 11 * 60 * 1000;
+export const WAIT_EVERY_MS = 3000;
+
+const FINAL = new Set(["done", "failed", "expired"]);
+
+export class CommandError extends Error {
+  constructor(message, status = null) {
+    super(message);
+    this.name = "CommandError";
+    this.status = status;
+  }
+}
+
+/**
+ * Quanto a venda daria a `price`, com a mesma conta do bot: valor bruto menos
+ * 0,1% de taxa; o resultado é o líquido menos o que a fatia custou.
+ */
+export function estimateManualSale(slice, price, feeRate = GARIMPO_FEE_RATE) {
+  const qty = Number(slice?.quantity);
+  const cost = Number(slice?.cost);
+  const px = Number(price);
+  if (!Number.isFinite(qty) || qty <= 0 || !Number.isFinite(px) || px <= 0) return null;
+  const gross = qty * px;
+  const fee = gross * feeRate;
+  const value = gross - fee;
+  const pnl = Number.isFinite(cost) ? value - cost : null;
+  return { price: px, gross, fee, value, pnl, pnlPct: pnl != null && cost ? (pnl / cost) * 100 : null };
+}
+
+/** Folga do Garimpo: 10% abaixo da fatia mais barata e da venda manual. */
+export const GAP = 0.1;
+
+/**
+ * Onde a próxima compra entra depois da venda a `salePrice`, com a mesma conta
+ * do bot: abaixo da queda de 40% da máxima, 10% abaixo da fatia mais barata
+ * que fica e 10% abaixo do preço da venda manual (vale a menor venda manual
+ * desde a última compra).
+ */
+export function rebuyAfterSale(pocket, sliceId, salePrice = pocket?.price) {
+  if (!pocket || pocket.high == null) return null;
+  const rest = (pocket.slices || []).filter((s) => s.id !== sliceId);
+  const drop = (pocket.triggerDropPct ?? 40) / 100;
+  let below = pocket.high * (1 - drop);
+  if (rest.length) {
+    const cheapest = Math.min(...rest.map((s) => s.price).filter((p) => p != null));
+    if (Number.isFinite(cheapest)) below = Math.min(below, cheapest * (1 - GAP));
+  }
+  const refs = [salePrice, pocket.manualSellPrice].filter((p) => p != null && Number.isFinite(Number(p)) && Number(p) > 0).map(Number);
+  const reference = refs.length ? Math.min(...refs) : null;
+  if (reference != null) below = Math.min(below, reference * (1 - GAP));
+  const price = pocket.price;
+  return { below, reference, wouldBuy: price != null && price <= below };
+}
+
+export function sellRequestBody({ mode, symbol, sliceId }) {
+  return { kind: GARIMPO_SELL, mode, symbol, slice_id: sliceId, confirm: true };
+}
+
+/** Id do pedido: vai no Idempotency-Key, então reenviar não cria outro. */
+export function newCommandId(cryptoImpl = globalThis.crypto) {
+  if (cryptoImpl?.randomUUID) return `cmd-${cryptoImpl.randomUUID()}`;
+  const bytes = new Uint8Array(16);
+  cryptoImpl.getRandomValues(bytes);
+  return `cmd-${[...bytes].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+}
+
+function commandsUrl(baseUrl, id = "") {
+  const base = String(baseUrl || "").replace(/\/+$/, "");
+  return `${base}${COMMANDS_PATH}${id ? `/${encodeURIComponent(id)}` : ""}`;
+}
+
+export function normalizeCommand(raw) {
+  const c = raw?.command && typeof raw.command === "object" ? raw.command : raw;
+  if (!c || typeof c !== "object") return null;
+  const r = c.result && typeof c.result === "object" ? c.result : null;
+  const n = (v) => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+  return {
+    id: String(c.id ?? ""),
+    symbol: String(c.symbol ?? ""),
+    sliceId: String(c.slice_id ?? ""),
+    mode: String(c.mode ?? ""),
+    status: String(c.status ?? ""),
+    expiresAt: c.expires_at ? new Date(c.expires_at) : null,
+    result: r && {
+      status: String(r.status ?? ""),
+      detail: String(r.detail ?? ""),
+      price: n(r.price),
+      quantity: n(r.quantity),
+      value: n(r.value_quote),
+      fee: n(r.fee_quote),
+      pnl: n(r.pnl_quote),
+      signalId: String(r.signal_id ?? ""),
+    },
+  };
+}
+
+function httpMessage(status, body) {
+  if (status === 401) return "A chave do painel não confere. Confira a chave e tente de novo.";
+  if (status === 409) return "Já existe um pedido de venda esperando o bot para esta fatia.";
+  if (status === 503) return "A API ainda não aceita pedidos do painel (falta a chave COMMAND_TOKEN na Vercel).";
+  if (status === 404) return "A API publicada ainda não tem os pedidos do painel.";
+  const fromApi = body && typeof body.error === "string" ? body.error : "";
+  return fromApi || `A API respondeu ${status}.`;
+}
+
+async function call(fetchImpl, url, init) {
+  let resp;
+  try {
+    resp = await fetchImpl(url, init);
+  } catch (error) {
+    if (error?.name === "AbortError") throw error;
+    throw new CommandError("Não consegui falar com a API. Confira a internet e tente de novo.");
+  }
+  let body = null;
+  try {
+    body = await resp.json();
+  } catch {
+    body = null;
+  }
+  return { resp, body };
+}
+
+/**
+ * Deixa o pedido na API. Devolve o pedido como a API guardou. Repetir com o
+ * mesmo `id` devolve o mesmo pedido, sem criar outro.
+ */
+export async function postSellCommand(baseUrl, key, { id, mode, symbol, sliceId }, { fetchImpl = fetch, signal } = {}) {
+  const token = String(key || "").trim();
+  if (!token) throw new CommandError("Falta a chave do painel.");
+  const { resp, body } = await call(fetchImpl, commandsUrl(baseUrl), {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", "Idempotency-Key": id },
+    body: JSON.stringify(sellRequestBody({ mode, symbol, sliceId })),
+    signal,
+  });
+  if (!resp.ok) throw new CommandError(httpMessage(resp.status, body), resp.status);
+  const command = normalizeCommand(body);
+  if (!command?.id) throw new CommandError("A API respondeu sem o pedido.");
+  return command;
+}
+
+export async function fetchCommand(baseUrl, key, id, { fetchImpl = fetch, signal } = {}) {
+  const { resp, body } = await call(fetchImpl, commandsUrl(baseUrl, id), {
+    headers: { Authorization: `Bearer ${String(key || "").trim()}` },
+    signal,
+  });
+  if (!resp.ok) throw new CommandError(httpMessage(resp.status, body), resp.status);
+  return normalizeCommand(body);
+}
+
+export function isFinal(command) {
+  return FINAL.has(command?.status);
+}
+
+/**
+ * Espera o bot responder. `onUpdate` recebe cada leitura. Para quando o pedido
+ * termina, vence ou o tempo acaba; falha de rede no meio não para a espera.
+ */
+export async function waitForCommand(baseUrl, key, id, { fetchImpl = fetch, signal, onUpdate = () => {}, every = WAIT_EVERY_MS, limit = WAIT_LIMIT_MS, sleep = defaultSleep, now = () => Date.now() } = {}) {
+  const start = now();
+  let last = null;
+  while (now() - start <= limit) {
+    try {
+      last = await fetchCommand(baseUrl, key, id, { fetchImpl, signal });
+      onUpdate(last);
+      if (isFinal(last)) return last;
+    } catch (error) {
+      if (error?.name === "AbortError") throw error;
+      if (error?.status === 401 || error?.status === 404) throw error;
+    }
+    await sleep(every, signal);
+  }
+  return last;
+}
+
+function defaultSleep(ms, signal) {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(resolve, ms);
+    signal?.addEventListener("abort", () => {
+      clearTimeout(t);
+      reject(new DOMException("Aborted", "AbortError"));
+    }, { once: true });
+  });
+}
+
+/** Frase para o dono sobre onde o pedido está. */
+export function commandStatusText(command) {
+  switch (command?.status) {
+    case "pending":
+      return "Pedido na API. O bot pergunta a cada 15 segundos.";
+    case "running":
+      return "O bot pegou o pedido e está vendendo.";
+    case "done":
+      return "Fatia vendida.";
+    case "failed":
+      return command.result?.detail ? `O bot não vendeu: ${command.result.detail}.` : "O bot não vendeu.";
+    case "expired":
+      return "O bot não pegou o pedido em 10 minutos, então nada foi vendido. Confira se o bot está no ar.";
+    default:
+      return "Esperando a resposta do bot.";
+  }
+}
+
+export function needsConfirmWord(mode) {
+  return mode === "live";
+}
+
+export function readCommandKey(storage = globalThis.localStorage) {
+  try {
+    return (storage?.getItem(COMMAND_KEY_STORAGE) || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+export function writeCommandKey(value, storage = globalThis.localStorage) {
+  try {
+    if (value) storage?.setItem(COMMAND_KEY_STORAGE, value);
+    else storage?.removeItem(COMMAND_KEY_STORAGE);
+    return true;
+  } catch {
+    return false;
+  }
+}

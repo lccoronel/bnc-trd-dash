@@ -1,0 +1,112 @@
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+
+import {
+  COMMAND_KEY_STORAGE,
+  CommandError,
+  commandStatusText,
+  estimateManualSale,
+  needsConfirmWord,
+  newCommandId,
+  postSellCommand,
+  readCommandKey,
+  rebuyAfterSale,
+  waitForCommand,
+  writeCommandKey,
+} from "../js/commands.js";
+
+function fakeFetch(handler) {
+  const calls = [];
+  const impl = async (url, init = {}) => {
+    calls.push({ url, init });
+    const { status = 200, body = {} } = await handler(url, init, calls.length);
+    return { ok: status >= 200 && status < 300, status, json: async () => body };
+  };
+  return { impl, calls };
+}
+
+describe("venda manual do Garimpo", () => {
+  test("estimativa usa a mesma conta do bot: 0,1% de taxa sobre o bruto", () => {
+    const est = estimateManualSale({ quantity: 0.1246, cost: 1000 }, 8160);
+    assert.ok(Math.abs(est.gross - 1016.736) < 1e-9);
+    assert.ok(Math.abs(est.fee - 1.016736) < 1e-9);
+    assert.ok(Math.abs(est.value - 1015.719264) < 1e-9);
+    assert.ok(Math.abs(est.pnl - 15.719264) < 1e-9);
+    assert.equal(estimateManualSale({ quantity: 1, cost: 1 }, 0), null);
+  });
+
+  test("depois da venda, a próxima compra só entra 10% abaixo do preço vendido", () => {
+    const pocket = { high: 14237.58, triggerDropPct: 40, price: 8160, slices: [{ id: "s1", price: 8019 }] };
+    const r = rebuyAfterSale(pocket, "s1");
+    assert.ok(Math.abs(r.below - 7344) < 1e-9); // 8160 menos 10%, abaixo dos 8542,55 da queda de 40%
+    assert.equal(r.reference, 8160);
+    assert.equal(r.wouldBuy, false);
+    const two = { ...pocket, slices: [{ id: "s1", price: 8019 }, { id: "s2", price: 7000 }] };
+    assert.equal(rebuyAfterSale(two, "s1").below, 6300); // 10% abaixo da fatia que fica
+    const earlier = { ...pocket, manualSellPrice: 7500 };
+    assert.equal(rebuyAfterSale(earlier, "s1").below, 6750); // vale a menor venda manual
+  });
+
+  test("envia o pedido com a chave do painel e o id no Idempotency-Key", async () => {
+    const { impl, calls } = fakeFetch(() => ({ status: 201, body: { command: { id: "cmd-1", status: "pending", symbol: "ETHBRL", slice_id: "s1", mode: "dry_run" } } }));
+    const c = await postSellCommand("https://api.test/", " chave ", { id: "cmd-1", mode: "dry_run", symbol: "ETHBRL", sliceId: "s1" }, { fetchImpl: impl });
+    assert.equal(c.status, "pending");
+    assert.equal(calls[0].url, "https://api.test/api/v1/commands");
+    assert.equal(calls[0].init.method, "POST");
+    assert.equal(calls[0].init.headers.Authorization, "Bearer chave");
+    assert.equal(calls[0].init.headers["Idempotency-Key"], "cmd-1");
+    assert.deepEqual(JSON.parse(calls[0].init.body), { kind: "garimpo_sell", mode: "dry_run", symbol: "ETHBRL", slice_id: "s1", confirm: true });
+  });
+
+  test("erros da API viram frases para o dono", async () => {
+    for (const [status, re] of [[401, /chave/], [409, /Já existe/], [503, /COMMAND_TOKEN/]]) {
+      const { impl } = fakeFetch(() => ({ status, body: { error: "x" } }));
+      await assert.rejects(postSellCommand("https://api.test", "k", { id: "i", mode: "dry_run", symbol: "ETHBRL", sliceId: "s1" }, { fetchImpl: impl }), (e) => e instanceof CommandError && e.status === status && re.test(e.message));
+    }
+    await assert.rejects(postSellCommand("https://api.test", "", { id: "i" }, { fetchImpl: async () => assert.fail("chamou") }), /Falta a chave/);
+  });
+
+  test("espera até o bot responder e lê o resultado", async () => {
+    const steps = [
+      { command: { id: "cmd-1", status: "pending" } },
+      { command: { id: "cmd-1", status: "running" } },
+      { command: { id: "cmd-1", status: "done", result: { status: "done", price: 8160, value_quote: 1015.7, pnl_quote: 15.7, signal_id: "gar-ethbrl-m-cmd-1" } } },
+    ];
+    const { impl, calls } = fakeFetch((_u, _i, n) => ({ body: steps[Math.min(n, steps.length) - 1] }));
+    const seen = [];
+    const final = await waitForCommand("https://api.test", "k", "cmd-1", { fetchImpl: impl, sleep: async () => {}, onUpdate: (c) => seen.push(c.status) });
+    assert.deepEqual(seen, ["pending", "running", "done"]);
+    assert.equal(final.result.pnl, 15.7);
+    assert.equal(calls[0].url, "https://api.test/api/v1/commands/cmd-1");
+    assert.match(commandStatusText(final), /vendida/);
+  });
+
+  test("pedido vencido diz que nada foi vendido", () => {
+    assert.match(commandStatusText({ status: "expired" }), /nada foi vendido/);
+    assert.match(commandStatusText({ status: "failed", result: { detail: "a fatia não está mais aberta" } }), /não está mais aberta/);
+  });
+
+  test("dinheiro real pede a palavra de confirmação; simulado não", () => {
+    assert.equal(needsConfirmWord("live"), true);
+    assert.equal(needsConfirmWord("dry_run"), false);
+    assert.equal(needsConfirmWord("testnet"), false);
+  });
+
+  test("a chave fica só no armazenamento do navegador", () => {
+    const mem = new Map();
+    const storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v), removeItem: (k) => mem.delete(k) };
+    assert.equal(readCommandKey(storage), "");
+    writeCommandKey("segredo", storage);
+    assert.equal(mem.get(COMMAND_KEY_STORAGE), "segredo");
+    assert.equal(readCommandKey(storage), "segredo");
+    writeCommandKey("", storage);
+    assert.equal(mem.has(COMMAND_KEY_STORAGE), false);
+  });
+
+  test("ids de pedido são únicos e aceitos pela API", () => {
+    const a = newCommandId();
+    const b = newCommandId();
+    assert.notEqual(a, b);
+    assert.match(a, /^[A-Za-z0-9_-]{8,64}$/);
+  });
+});
