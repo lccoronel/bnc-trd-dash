@@ -734,8 +734,33 @@ export function topSummary({ mare = {}, pockets = [], garimpoTrades: gTrades = [
   const lastGarimpo = newest((gTrades || []).map((t) => t.at));
   const last = newest([lastMare, lastGarimpo]);
 
+  // Números de cada módulo sozinho, para os cards de resumo de cada seção.
+  const gWins = sells.filter((t) => (t.pnl || 0) > 0).length;
+  const modules = {
+    mare: {
+      month: { net: mareMonth.net, closed: mareMonth.closed },
+      today: { net: m.todayNet, closed: m.todayClosed },
+      trades: { count: m.closed, winning: m.winning, losing: m.closed - m.winning, winPct: m.closed ? (m.winning / m.closed) * 100 : null },
+      open: { count: m.open, pnl: m.openPnl, priced: m.priced },
+      last: lastMare,
+    },
+    garimpo: {
+      month: { net: gMonth, closed: sellsMonth.length },
+      today: { net: g.todayNet, closed: g.todayClosed },
+      trades: {
+        count: g.closed,
+        winning: sells.length === g.closed ? gWins : null,
+        losing: sells.length === g.closed ? g.closed - gWins : null,
+        winPct: g.closed && sells.length === g.closed ? (gWins / g.closed) * 100 : null,
+      },
+      open: { count: g.open, pnl: g.openPnl, priced: g.priced },
+      last: lastGarimpo,
+    },
+  };
+
   return {
     hasGarimpo: has,
+    modules,
     closed: { net: m.net + g.realized, mare: m.net, garimpo: g.realized },
     month: {
       key: month,

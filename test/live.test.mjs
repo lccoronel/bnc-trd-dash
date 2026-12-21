@@ -526,6 +526,16 @@ describe("resumo do topo com Maré e Garimpo", () => {
     assert.equal(late.month.net, 120);
   });
 
+  test("separa os números de cada módulo", () => {
+    const s = topSummary({ mare, pockets, garimpoTrades: trades, quote: "BRL", now });
+    assert.deepEqual(s.modules.mare.trades, { count: 3, winning: 2, losing: 1, winPct: (2 / 3) * 100 });
+    assert.deepEqual(s.modules.mare.open, { count: 1, pnl: -2, priced: 1 });
+    assert.deepEqual(s.modules.garimpo.today, { net: 100, closed: 1 });
+    assert.deepEqual(s.modules.garimpo.trades, { count: 1, winning: 1, losing: 0, winPct: 100 });
+    assert.deepEqual(s.modules.garimpo.open, { count: 3, pnl: -25, priced: 2 });
+    assert.equal(s.modules.garimpo.last.toISOString(), "2026-12-21T15:00:00.000Z");
+  });
+
   test("sem todas as vendas no histórico, não inventa o acerto", () => {
     const s = topSummary({ mare, pockets, garimpoTrades: [], quote: "BRL", now });
     assert.equal(s.trades.winPct, null);

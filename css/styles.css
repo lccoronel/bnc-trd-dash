@@ -150,7 +150,7 @@ h3 { margin: 0; font-size: 0.92rem; font-weight: 700; color: var(--muted); }
 .pair { text-align: left; font: inherit; color: inherit; cursor: pointer; background: var(--bg-card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; display: grid; gap: 11px; align-content: start; transition: border-color 0.15s; }
 .pair:hover { border-color: var(--line-strong); }
 .pair.pocket { cursor: default; }
-#garimpo-resumo { margin-bottom: 14px; }
+#garimpo-resumo, #mare-resumo { margin-bottom: 14px; }
 .pair[data-selected="true"] { border-color: color-mix(in srgb, var(--accent) 60%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent) inset; }
 .pair-head { display: flex; align-items: center; gap: 10px; }
 .coin { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 0.78rem; color: var(--on-accent); background: var(--accent); flex: none; }

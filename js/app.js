@@ -28,7 +28,6 @@ import {
   fetchOverview,
   fetchTimeline,
   garimpoPockets,
-  garimpoTotals,
   topSummary,
   withoutCdi,
   garimpoTrades,
@@ -70,6 +69,7 @@ const els = {
   kpis: $("#kpis"),
   pares: $("#pares"),
   garimpoResumo: $("#garimpo-resumo"),
+  mareResumo: $("#mare-resumo"),
   garimpoBolsos: $("#garimpo-bolsos"),
   garimpoHistorico: $("#garimpo-historico"),
   paresGrafico: $("#pares-grafico"),
@@ -616,6 +616,7 @@ function renderKpis() {
   // O primeiro card é só do mês corrente, no horário de Brasília.
   const mo = sum.month;
   const monthName = monthLabel(mo.key);
+  renderModuleKpis(sum, q, monthName);
   const monthTitle = `Trades fechados de ${monthName}, do dia 1 até agora (horário de Brasília). Desde o começo: ${formatMoney(sum.closed.net, q, { signed: true })}.`;
 
   if (!sum.hasGarimpo) {
@@ -800,6 +801,37 @@ function pairCard(pair) {
   return el("article", { class: `pair${pos?.stale ? " stale" : ""}`, "data-symbol": pair.symbol, "data-selected": String(state.selected === pair.symbol), tabindex: "0", title: "Ver no gráfico" }, [head, el("div", { class: "pair-chips" }, chips), ...blocks]);
 }
 
+/* ---------- resumo de cada módulo ---------- */
+
+/**
+ * O mesmo conjunto de cards do topo, com os números de um módulo só:
+ * mês, hoje, trades fechados, posições abertas e última atividade.
+ */
+function moduleKpis(m, q, monthName, kind) {
+  const money = (v) => formatMoney(v, q, { signed: true });
+  const garimpo = kind === "garimpo";
+  const count = (n, one, many) => `${formatCount(n)} ${n === 1 ? one : many}`;
+  const closedWord = garimpo ? ["venda", "vendas"] : ["trade fechado", "trades fechados"];
+  const openChip = !m.open.count
+    ? null
+    : m.open.priced
+      ? el("span", { class: `chip chip-win ${m.open.pnl > 0 ? "chip-up" : m.open.pnl < 0 ? "chip-down" : ""}`, title: "Quanto ganharia ou perderia vendendo tudo o que está aberto pelo preço de hoje" }, `${m.open.pnl > 0 ? "ganhando" : m.open.pnl < 0 ? "perdendo" : "empatado"} ${formatMoney(Math.abs(m.open.pnl), q)}`)
+      : el("span", { class: "chip chip-win", title: "Buscando o preço de hoje" }, "buscando preço");
+  const t = m.trades;
+  return [
+    kpi("i-wave", monthName, money(m.month.net), tone(m.month.net), m.month.closed ? `${count(m.month.closed, ...closedWord)} no mês` : `Nada fechado em ${monthName}`),
+    kpi("i-clock", "Hoje", money(m.today.net), tone(m.today.net), m.today.closed ? `${count(m.today.closed, ...closedWord)} hoje` : "Nada fechado hoje"),
+    kpi("i-check", garimpo ? "Fatias vendidas" : "Trades fechados", [formatCount(t.count), winChip(t.winPct)], "with-chip", t.count ? (t.winning != null ? `${formatCount(t.winning)} no lucro · ${formatCount(t.losing)} no prejuízo` : "Histórico incompleto para o acerto") : garimpo ? "Nenhuma fatia vendida ainda" : "Ainda sem trade fechado"),
+    kpi("i-entry", garimpo ? "Fatias abertas" : "Posições abertas", [formatCount(m.open.count), openChip], "with-chip", m.open.count ? "Resultado a preço de hoje" : garimpo ? "Nenhuma fatia aberta" : "Nenhuma posição aberta"),
+    kpi("i-pulse", "Última atividade", m.last ? formatAgo(m.last) : "—", "", m.last ? formatWhen(m.last) : "Nada gravado ainda"),
+  ];
+}
+
+function renderModuleKpis(sum, q, monthName) {
+  els.mareResumo.replaceChildren(...moduleKpis(sum.modules.mare, q, monthName, "mare"));
+  els.garimpoResumo.replaceChildren(...(sum.hasGarimpo ? moduleKpis(sum.modules.garimpo, q, monthName, "garimpo") : []));
+}
+
 /* ---------- Garimpo ---------- */
 
 function garimpoPrices() {
@@ -823,15 +855,6 @@ function renderGarimpo() {
     els.garimpoHistorico.replaceChildren();
     return;
   }
-  const totals = garimpoTotals(pockets);
-  els.garimpoResumo.replaceChildren(
-    ...totals.flatMap((t) => [
-      kpi("i-coins", `Bolsos (${t.pairs} ${t.pairs === 1 ? "moeda" : "moedas"})`, formatMoney(t.equity, t.quote), "", `Começou com ${formatMoney(t.capital, t.quote)}`),
-      kpi("i-wave", "Resultado do Garimpo", formatMoney(t.result, t.quote, { signed: true }), tone(t.result), t.resultPct != null ? `${formatSignedPercent(t.resultPct)} sobre o capital, com as fatias a preço de hoje` : ""),
-      kpi("i-check", "Lucro já vendido", formatMoney(t.realized, t.quote, { signed: true }), tone(t.realized), `${formatCount(t.closedSlices)} ${t.closedSlices === 1 ? "fatia vendida" : "fatias vendidas"} · ${formatCount(t.openSlices)} ${t.openSlices === 1 ? "aberta" : "abertas"} · taxas ${formatMoney(t.fees, t.quote)}`),
-      GARIMPO_CDI_REAL ? kpi("i-clock", "CDI do caixa", formatMoney(t.cdi, t.quote, { signed: true }), t.cdi ? "gain" : "", `Taxas pagas ${formatMoney(t.fees, t.quote)}`) : null,
-    ]),
-  );
   state.pockets = pockets;
   els.garimpoBolsos.replaceChildren(...pockets.map(pocketCard));
   const trades = garimpoTrades(state.garimpoTimeline).slice(0, 200);
