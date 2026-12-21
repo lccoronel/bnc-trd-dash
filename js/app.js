@@ -639,7 +639,7 @@ function renderKpis() {
   const openChip = !op.count
     ? null
     : op.priced
-      ? el("span", { class: `chip chip-win ${op.pnl > 0 ? "chip-up" : op.pnl < 0 ? "chip-down" : ""}`, title: "Resultado aberto, com o preço de hoje" }, money(op.pnl))
+      ? el("span", { class: `chip chip-win ${op.pnl > 0 ? "chip-up" : op.pnl < 0 ? "chip-down" : ""}`, title: "Quanto ganharia ou perderia vendendo tudo o que está aberto pelo preço de hoje" }, `${op.pnl > 0 ? "ganhando" : op.pnl < 0 ? "perdendo" : "empatado"} ${formatMoney(Math.abs(op.pnl), q)}`)
       : el("span", { class: "chip chip-win", title: "Buscando o preço de hoje" }, "buscando preço");
   els.kpis.replaceChildren(
     kpi("i-wave", monthName, money(mo.net), tone(mo.net), el("span", { class: "kpi-split" }, [moduleChip("Maré", mo.mare, money), moduleChip("Garimpo", mo.garimpo, money)]), null, "", `${monthTitle} Maré: trades fechados. Garimpo: fatias vendidas no mês, sem o CDI do caixa.`),
