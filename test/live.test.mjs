@@ -22,6 +22,8 @@ import {
   quoteOf,
   signalsFor,
   staleness,
+  topSummary,
+  withoutCdi,
   unrealized,
 } from "../js/live.js";
 import { sampleCandles, sampleLive } from "../js/sample-live.js";
@@ -475,5 +477,89 @@ describe("Garimpo", () => {
     } finally {
       server.close();
     }
+  });
+});
+
+describe("resumo do topo com Maré e Garimpo", () => {
+  const now = new Date("2026-12-21T19:00:00Z");
+  const mare = { net: 12, closed: 3, winning: 2, todayNet: 5, todayClosed: 1, open: 1, openPnl: -2, priced: 1, lastEventAt: new Date("2026-12-20T10:00:00Z") };
+  const pockets = [
+    { symbol: "BTCBRL", realized: 100, closedSlices: 1, slices: [{ gain: -40 }] },
+    { symbol: "ETHBRL", realized: 0, closedSlices: 0, slices: [{ gain: 15 }, { gain: null }] },
+    { symbol: "BTCUSDT", realized: 999, closedSlices: 9, slices: [{ gain: 999 }] },
+  ];
+  const trades = [
+    { side: "sell", symbol: "BTCBRL", day: "2026-12-21", pnl: 100, at: new Date("2026-12-21T15:00:00Z") },
+    { side: "buy", symbol: "ETHBRL", day: "2026-12-15", pnl: null, at: new Date("2026-12-15T21:00:00Z") },
+  ];
+
+  test("soma os dois e guarda quanto vem de cada um, só na mesma moeda", () => {
+    const s = topSummary({ mare, pockets, garimpoTrades: trades, quote: "BRL", now });
+    assert.equal(s.hasGarimpo, true);
+    assert.deepEqual(s.closed, { net: 112, mare: 12, garimpo: 100 });
+    assert.deepEqual(s.today, { net: 105, closed: 2, mare: 5, garimpo: 100 });
+    assert.equal(s.trades.count, 4);
+    assert.equal(s.trades.garimpo, 1);
+    assert.equal(s.trades.winPct, 75);
+    assert.deepEqual(s.open, { count: 4, mare: 1, garimpo: 3, pnl: -27, priced: 3 });
+    assert.equal(s.last.toISOString(), "2026-12-21T15:00:00.000Z");
+    assert.equal(s.lastMare.toISOString(), "2026-12-20T10:00:00.000Z");
+    assert.equal(s.lastGarimpo.toISOString(), "2026-12-21T15:00:00.000Z");
+  });
+
+  test("resultado do mês corrente soma só os dias deste mês (Brasília)", () => {
+    const daily = [
+      { day: "2026-11-30", totals: { net: 50, gains: 50, losses: 0, closed: 1 } },
+      { day: "2026-12-02", totals: { net: -8, gains: 2, losses: 10, closed: 2 } },
+      { day: "2026-12-21", totals: { net: 5, gains: 5, losses: 0, closed: 1 } },
+    ];
+    const gTrades = [
+      ...trades,
+      { side: "sell", symbol: "ETHBRL", day: "2026-11-28", pnl: 70, at: new Date("2026-11-28T21:00:00Z") },
+      { side: "sell", symbol: "ETHBRL", day: "2026-12-03", pnl: -6, at: new Date("2026-12-03T21:00:00Z") },
+    ];
+    const s = topSummary({ mare: { ...mare, daily }, pockets, garimpoTrades: gTrades, quote: "BRL", now });
+    assert.deepEqual(s.month, { key: "2026-12", net: 91, mare: -3, garimpo: 94, gains: 107, losses: 16, closed: 5 });
+    // Às 23h30 de 30/11 em Brasília ainda é novembro, mesmo já sendo 1/12 em UTC.
+    const late = topSummary({ mare: { ...mare, daily }, pockets, garimpoTrades: gTrades, quote: "BRL", now: new Date("2026-12-01T02:30:00Z") });
+    assert.equal(late.month.key, "2026-11");
+    assert.equal(late.month.net, 120);
+  });
+
+  test("separa os números de cada módulo", () => {
+    const s = topSummary({ mare, pockets, garimpoTrades: trades, quote: "BRL", now });
+    assert.deepEqual(s.modules.mare.trades, { count: 3, winning: 2, losing: 1, winPct: (2 / 3) * 100 });
+    assert.deepEqual(s.modules.mare.open, { count: 1, pnl: -2, priced: 1 });
+    assert.deepEqual(s.modules.garimpo.today, { net: 100, closed: 1 });
+    assert.deepEqual(s.modules.garimpo.trades, { count: 1, winning: 1, losing: 0, winPct: 100 });
+    assert.deepEqual(s.modules.garimpo.open, { count: 3, pnl: -25, priced: 2 });
+    assert.equal(s.modules.garimpo.last.toISOString(), "2026-12-21T15:00:00.000Z");
+  });
+
+  test("sem todas as vendas no histórico, não inventa o acerto", () => {
+    const s = topSummary({ mare, pockets, garimpoTrades: [], quote: "BRL", now });
+    assert.equal(s.trades.winPct, null);
+    assert.equal(s.today.garimpo, 0);
+    assert.equal(s.last.toISOString(), "2026-12-20T10:00:00.000Z");
+  });
+
+  test("sem Garimpo, fica só a Maré", () => {
+    const s = topSummary({ mare, pockets: [], garimpoTrades: [], quote: "BRL", now });
+    assert.equal(s.hasGarimpo, false);
+    assert.equal(s.closed.net, 12);
+    assert.equal(s.trades.winPct.toFixed(1), "66.7");
+  });
+});
+
+describe("Garimpo sem o CDI simulado", () => {
+  test("tira o CDI do caixa, do total e do resultado", () => {
+    const p = { symbol: "BTCBRL", capital: 3000, cash: 2010, equity: 3110, result: 110, resultPct: 110 / 30, cdi: 10, realized: 0, slices: [] };
+    const out = withoutCdi(p);
+    assert.equal(out.cash, 2000);
+    assert.equal(out.equity, 3100);
+    assert.equal(out.result, 100);
+    assert.equal(out.cdi, 0);
+    assert.equal(out.resultPct.toFixed(4), (100 / 30).toFixed(4));
+    assert.equal(withoutCdi({ ...p, cdi: 0 }).equity, 3110);
   });
 });

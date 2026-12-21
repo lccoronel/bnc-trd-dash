@@ -429,7 +429,7 @@ export function sampleStatus(now = new Date()) {
     instances: [
       {
         instance: "mac-mini",
-        version: "exemplo-0.9.0",
+        version: "v0.0.9",
         commit: "a1b2c3d4e5f67890",
         built_at: "2026-12-10T15:00:00Z",
         started_at: started.toISOString(),

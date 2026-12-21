@@ -1,6 +1,6 @@
 # Painel de operações
 
-Site estático que mostra em tempo real o que o bot está fazendo na Binance: se está no ar, posições, resultado, gráficos, linha do tempo e trades. A página lê a API no navegador e não guarda histórico. A única escrita é o botão **Vender agora** do Garimpo, que deixa um pedido na API com a chave do painel, digitada por você (veja abaixo). O painel não tem o token de gravação do bot.
+Site estático que mostra em tempo real o que o bot está fazendo na Binance: se está no ar, posições, resultado, gráficos e trades. A página lê a API no navegador e não guarda histórico. A única escrita é o botão **Vender agora** do Garimpo, que deixa um pedido na API com a chave do painel, digitada por você (veja abaixo). O painel não tem o token de gravação do bot.
 
 A API publicada é [bnc-trd-api](https://github.com/lccoronel/bnc-trd-api), em `https://bnc-trd-api.vercel.app`. O formato dos eventos está no contrato do bot, em [docs/api-relatorio.md](https://github.com/lccoronel/bnc-trd/blob/cursor/report-dashboard-events-152a/docs/api-relatorio.md) (pull request [bnc-trd#3](https://github.com/lccoronel/bnc-trd/pull/3)).
 
@@ -36,18 +36,17 @@ No topo da página, em **Conexão com a API**, cole outro endereço e toque em *
 
 ## O que a tela mostra
 
-Tudo se atualiza sozinho a cada 15 segundos (o contador fica no topo; a busca para enquanto a aba está escondida). Itens novos na linha do tempo piscam ao chegar.
+Tudo se atualiza sozinho a cada 15 segundos (o contador fica no topo; a busca para enquanto a aba está escondida).
 
-- **Topo:** se o bot está no ar (heartbeat nos últimos 3 minutos), o modo, a versão com link para o commit, há quanto tempo roda, o último sinal de vida e a última ordem ou trade.
+- **Topo:** se o bot está no ar (heartbeat nos últimos 3 minutos), o modo, a versão da imagem (tag `vX.Y.Z`, com o commit ao passar o mouse e link para ele; bot antigo sem tag mostra o hash), há quanto tempo roda e o último sinal de vida. A última atividade da Maré e do Garimpo fica no card "Última atividade".
+- **Cards de resumo:** somam a Maré e o Garimpo, e a linha de baixo de cada card mostra quanto vem de cada um. O primeiro card é o resultado fechado do mês corrente (do dia 1 até agora, horário de Brasília); o total desde o começo fica no texto de passar o mouse. No Garimpo, fatia vendida conta como trade fechado, fatia comprada como posição aberta (a preço de hoje) e o resultado fechado é o lucro das fatias vendidas, sem o CDI do caixa. Sem o Garimpo, os cards ficam como antes, só com a Maré. As seções da Maré e do Garimpo começam com o mesmo conjunto de cinco cards, com os números só daquele módulo (no Garimpo, vendas e fatias abertas no lugar de trades e posições).
 - **Avisos:** bot parado, posição que talvez não exista mais (o bot reiniciou depois da entrada ou não negocia mais o par), freio de notícias bloqueando ou só registrando, erro de rede e modo compatível.
 - **Números do topo:** resultado fechado, resultado de hoje (Brasília), trades com a taxa de acerto, posições abertas com o resultado aberto e a última ordem ou trade.
-- **Pares (Maré):** um cartão por par: preço e variação do dia, estado do mercado (alta, lateral, queda), freio de notícias, posição aberta com entrada, stop, quantidade e resultado aberto, onde o último fechamento diário está em relação à média longa e à banda de 2%, resultado fechado do par e CDI simulado do dinheiro parado. Onde o bot ainda não manda o dado, o cartão diz "aguardando o bot".
-- **Garimpo:** o módulo de quedas, separado da Maré, com dinheiro e posições próprios. Mostra o total dos bolsos, o resultado com as fatias a preço de hoje, o lucro já vendido e o CDI do caixa; um cartão por moeda com cada fatia aberta (preço de compra, alvo de +100%, valor de hoje, dias aberta e quanto falta para o alvo) e o preço abaixo do qual entra a próxima compra; e a lista de compras e vendas. Enquanto o bot não mandar o Garimpo, a seção diz que está aguardando.
+- **Pares (Maré):** um cartão por par: preço e variação do dia, estado do mercado (alta, lateral, queda), freio de notícias, posição aberta com entrada, stop, quantidade e resultado aberto, onde o último fechamento diário está em relação à média longa e à banda de 2%, resultado fechado do par. O CDI do dinheiro parado só aparece quando for rendimento de verdade (sinal com `simulated: false`); enquanto o bot só simula, fica escondido. Onde o bot ainda não manda o dado, o cartão diz "aguardando o bot".
+- **Garimpo:** o módulo de quedas, separado da Maré, com dinheiro e posições próprios. Mostra o total dos bolsos, o resultado com as fatias a preço de hoje, o lucro já vendido (com as taxas); o CDI do caixa fica escondido enquanto for só simulado, e os bolsos e o resultado aparecem sem ele; um cartão por moeda com cada fatia aberta (preço de compra, alvo de +100%, valor de hoje, dias aberta e quanto falta para o alvo) e o preço abaixo do qual entra a próxima compra; e a lista de compras e vendas. Enquanto o bot não mandar o Garimpo, a seção diz que está aguardando.
 - **Gráfico de preço** (5 min, 1 h, 4 h e 1 dia) com a média longa do plano (BTC e ETH 100 dias, SOL 200 dias), a banda de compra e venda, entradas e saídas marcadas, e linhas de entrada e stop da posição aberta. No diário a média e a banda são linhas; nos intervalos menores aparecem como linhas fixas do último fechamento diário. Um sinal `regime` com `strategy_ma_period` ou `band_pct` troca o período e a banda.
 - **Resultado acumulado** e **resultado por dia**, **por motivo de saída** e **por par**.
-- **Linha do tempo** com ordens, trades e sinais, agrupada por dia, com filtro e "Carregar mais antigos".
 - **Tabela de trades** ordenável por data, par, resultado, percentual e duração, com filtro por par.
-- **Glossário** com os termos da tela, incluindo média longa, banda, estado do mercado, ADX, freio de notícias e CDI simulado.
 
 As velas vêm da API pública da Binance, sem login. Nos futuros, se `fapi.binance.com` não responder, o gráfico usa as velas do spot do mesmo par e avisa na legenda.
 

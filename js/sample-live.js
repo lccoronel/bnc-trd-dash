@@ -456,7 +456,7 @@ export function sampleLive(now = new Date()) {
     online: true,
     instance: {
       instance: "mac-mini",
-      version: "exemplo-1.0.0",
+      version: "v0.1.0",
       commit: "a1b2c3d4e5f67890",
       started_at: started.toISOString(),
       mode: "dry_run",

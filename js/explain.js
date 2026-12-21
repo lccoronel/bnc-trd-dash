@@ -705,3 +705,20 @@ export function commitUrl(commit) {
   if (!COMMIT_PATTERN.test(text)) return "";
   return `https://github.com/lccoronel/bnc-trd/commit/${text}`;
 }
+
+const TAG_PATTERN = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+
+// O que o topo mostra da versão do bot. Com tag vX.Y.Z, mostra a tag e deixa o
+// commit no texto de passar o mouse. Bot antigo, que só manda o sha, segue com o hash.
+export function versionLabel(instance) {
+  const version = String(instance?.version || "").trim();
+  const commit = String(instance?.commit || "").trim();
+  const short = shortCommit(commit) || shortCommit(version);
+  const url = commitUrl(commit) || commitUrl(version);
+  if (TAG_PATTERN.test(version)) {
+    const tag = version.startsWith("v") ? version : `v${version}`;
+    return { label: tag, title: short ? `Imagem ${tag} · commit ${short}` : `Imagem ${tag}`, url };
+  }
+  if (short) return { label: short, title: `Commit ${short}`, url };
+  return { label: version || "versão ?", title: "", url: "" };
+}

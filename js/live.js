@@ -583,6 +583,24 @@ export function garimpoPockets(signals, prices = {}, now = new Date()) {
     .sort((a, b) => a.symbol.localeCompare(b.symbol));
 }
 
+/**
+ * Bolso sem o CDI simulado: tira do caixa, do total e do resultado o que o
+ * CDI creditou. Usado enquanto o CDI do Garimpo for só simulado.
+ */
+export function withoutCdi(p) {
+  if (!p || !p.cdi) return p;
+  const cash = p.cash - p.cdi;
+  const equity = p.equity - p.cdi;
+  return {
+    ...p,
+    cash,
+    equity,
+    result: equity - p.capital,
+    resultPct: p.capital ? ((equity - p.capital) / p.capital) * 100 : null,
+    cdi: 0,
+  };
+}
+
 /** Soma dos bolsos. Moedas de cotação diferentes não se somam: devolve uma soma por moeda. */
 export function garimpoTotals(pockets) {
   const byQuote = new Map();
@@ -640,4 +658,124 @@ export function garimpoTrades(items) {
     }
   }
   return [...byKey.values()].sort((a, b) => (b.at?.getTime() ?? 0) - (a.at?.getTime() ?? 0) || b.key.localeCompare(a.key));
+}
+
+/**
+ * Resumo do topo do painel: Maré e Garimpo somados, com quanto vem de cada um.
+ * Só soma o Garimpo na mesma moeda de cotação da Maré.
+ *
+ * - Resultado fechado: trades fechados da Maré + lucro já vendido do Garimpo (sem o CDI do caixa).
+ * - Mês: o mesmo resultado fechado, só do mês corrente (Brasília). A Maré vem do daily
+ *   do overview; o Garimpo, das vendas de fatia do histórico com dia neste mês.
+ * - Hoje: resultado da Maré hoje + vendas de fatia do Garimpo com dia de hoje (Brasília).
+ * - Trades fechados: trades da Maré + fatias vendidas do Garimpo.
+ * - Posições abertas: posições da Maré + fatias abertas do Garimpo, com o resultado aberto a preço de hoje.
+ * - Última atividade: a mais recente entre a Maré e as compras e vendas do Garimpo.
+ */
+export function topSummary({ mare = {}, pockets = [], garimpoTrades: gTrades = [], quote = "BRL", now = new Date() } = {}) {
+  const mine = (pockets || []).filter((p) => (quoteOf(p.symbol) || "BRL") === quote);
+  const has = mine.length > 0;
+  const today = brasiliaDayKey(now);
+  const sells = (gTrades || []).filter((t) => t.side === "sell" && (quoteOf(t.symbol) || "BRL") === quote);
+  const sellsToday = sells.filter((t) => t.day === today);
+  const month = today.slice(0, 7);
+  const sellsMonth = sells.filter((t) => String(t.day || "").startsWith(month));
+  const mareMonth = { net: 0, gains: 0, losses: 0, closed: 0 };
+  for (const d of mare.daily || []) {
+    if (!String(d.day || "").startsWith(month)) continue;
+    mareMonth.net += d.totals?.net || 0;
+    mareMonth.gains += d.totals?.gains || 0;
+    mareMonth.losses += d.totals?.losses || 0;
+    mareMonth.closed += d.totals?.closed || 0;
+  }
+  const gMonth = sellsMonth.reduce((s, t) => s + (t.pnl || 0), 0);
+
+  const g = {
+    realized: mine.reduce((s, p) => s + (p.realized || 0), 0),
+    closed: mine.reduce((s, p) => s + (p.closedSlices || 0), 0),
+    open: mine.reduce((s, p) => s + p.slices.length, 0),
+    openPnl: 0,
+    priced: 0,
+    todayNet: sellsToday.reduce((s, t) => s + (t.pnl || 0), 0),
+    todayClosed: sellsToday.length,
+  };
+  for (const p of mine) {
+    for (const s of p.slices) {
+      if (s.gain == null) continue;
+      g.openPnl += s.gain;
+      g.priced += 1;
+    }
+  }
+
+  const m = {
+    net: mare.net || 0,
+    closed: mare.closed || 0,
+    winning: mare.winning || 0,
+    todayNet: mare.todayNet || 0,
+    todayClosed: mare.todayClosed || 0,
+    open: mare.open || 0,
+    openPnl: mare.openPnl || 0,
+    priced: mare.priced || 0,
+  };
+
+  // Acerto só quando o histórico do Garimpo traz todas as vendas; senão não dá para contar.
+  const closed = m.closed + g.closed;
+  let winPct = null;
+  if (closed && (!has || sells.length === g.closed)) {
+    winPct = ((m.winning + sells.filter((t) => (t.pnl || 0) > 0).length) / closed) * 100;
+  }
+
+  const valid = (d) => d instanceof Date && !Number.isNaN(d.getTime());
+  const newest = (list) => {
+    const ok = list.filter(valid);
+    return ok.length ? new Date(Math.max(...ok.map((d) => d.getTime()))) : null;
+  };
+  const lastMare = newest([mare.lastEventAt]);
+  const lastGarimpo = newest((gTrades || []).map((t) => t.at));
+  const last = newest([lastMare, lastGarimpo]);
+
+  // Números de cada módulo sozinho, para os cards de resumo de cada seção.
+  const gWins = sells.filter((t) => (t.pnl || 0) > 0).length;
+  const modules = {
+    mare: {
+      month: { net: mareMonth.net, closed: mareMonth.closed },
+      today: { net: m.todayNet, closed: m.todayClosed },
+      trades: { count: m.closed, winning: m.winning, losing: m.closed - m.winning, winPct: m.closed ? (m.winning / m.closed) * 100 : null },
+      open: { count: m.open, pnl: m.openPnl, priced: m.priced },
+      last: lastMare,
+    },
+    garimpo: {
+      month: { net: gMonth, closed: sellsMonth.length },
+      today: { net: g.todayNet, closed: g.todayClosed },
+      trades: {
+        count: g.closed,
+        winning: sells.length === g.closed ? gWins : null,
+        losing: sells.length === g.closed ? g.closed - gWins : null,
+        winPct: g.closed && sells.length === g.closed ? (gWins / g.closed) * 100 : null,
+      },
+      open: { count: g.open, pnl: g.openPnl, priced: g.priced },
+      last: lastGarimpo,
+    },
+  };
+
+  return {
+    hasGarimpo: has,
+    modules,
+    closed: { net: m.net + g.realized, mare: m.net, garimpo: g.realized },
+    month: {
+      key: month,
+      net: mareMonth.net + gMonth,
+      mare: mareMonth.net,
+      garimpo: gMonth,
+      gains: mareMonth.gains + sellsMonth.reduce((s, t) => s + Math.max(t.pnl || 0, 0), 0),
+      losses: mareMonth.losses + sellsMonth.reduce((s, t) => s + Math.max(-(t.pnl || 0), 0), 0),
+      closed: mareMonth.closed + sellsMonth.length,
+    },
+    today: { net: m.todayNet + g.todayNet, closed: m.todayClosed + g.todayClosed, mare: m.todayNet, garimpo: g.todayNet },
+    trades: { count: closed, mare: m.closed, garimpo: g.closed, winPct },
+    open: { count: m.open + g.open, mare: m.open, garimpo: g.open, pnl: m.openPnl + g.openPnl, priced: m.priced + g.priced },
+    last,
+    lastMare,
+    lastGarimpo,
+  };
 }

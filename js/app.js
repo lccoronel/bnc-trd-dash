@@ -4,7 +4,7 @@
  */
 import { normalizeBaseUrl } from "./api.js";
 import { INTERVALS, ZONE_TEXT, bandPosition, band, fetchKlines, markersFor, planFor, sma } from "./chart-math.js";
-import { GLOSSARY, brasiliaDayKey, commitUrl, shortCommit } from "./explain.js";
+import { brasiliaDayKey, versionLabel } from "./explain.js";
 import {
   formatAgo,
   formatCloseReason,
@@ -28,7 +28,8 @@ import {
   fetchOverview,
   fetchTimeline,
   garimpoPockets,
-  garimpoTotals,
+  topSummary,
+  withoutCdi,
   garimpoTrades,
   mergeTimeline,
   newestTime,
@@ -68,8 +69,10 @@ const els = {
   kpis: $("#kpis"),
   pares: $("#pares"),
   garimpoResumo: $("#garimpo-resumo"),
+  mareResumo: $("#mare-resumo"),
   garimpoBolsos: $("#garimpo-bolsos"),
-  garimpoHistorico: $("#garimpo-historico"),
+  garimpoTransacoes: $("#garimpo-transacoes"),
+  mareTransacoes: $("#mare-transacoes"),
   paresGrafico: $("#pares-grafico"),
   intervalos: $("#intervalos"),
   grafico: $("#grafico-preco"),
@@ -79,13 +82,10 @@ const els = {
   dias: $("#grafico-dias"),
   motivos: $("#motivos"),
   porPar: $("#por-par"),
-  filtroLinha: $("#filtro-linha"),
-  linha: $("#linha"),
   maisLinha: $("#mais-linha"),
   tabela: $("#tabela-trades"),
   filtroParTabela: $("#filtro-par-tabela"),
   notaTabela: $("#nota-tabela"),
-  glossario: $("#lista-glossario"),
   conexao: $("#conexao"),
   formApi: $("#form-api"),
   apiUrl: $("#api-url"),
@@ -127,7 +127,6 @@ const state = {
   lastOk: null,
   selected: "",
   interval: "1d",
-  tlFilter: "",
   tableSort: { key: "time", dir: "desc" },
   tableSymbol: "",
   daily: new Map(), // "SYMBOL|market" → { candles, source }
@@ -160,13 +159,6 @@ function boot() {
     state.mode = els.modo.value;
     resetData();
     poll(true);
-  });
-  els.filtroLinha.addEventListener("click", (event) => {
-    const button = event.target.closest("button[data-kind]");
-    if (!button) return;
-    state.tlFilter = button.dataset.kind;
-    for (const b of els.filtroLinha.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b === button));
-    renderTimeline();
   });
   els.maisLinha.addEventListener("click", loadOlder);
   els.garimpoBolsos.addEventListener("click", (event) => {
@@ -219,7 +211,6 @@ function boot() {
     if (!document.hidden && Date.now() >= state.nextAt) poll(false);
   });
 
-  renderGlossary();
   renderSource();
   renderIntervals();
   setInterval(tick, 1000);
@@ -531,14 +522,11 @@ function renderStatus() {
   }
   nodes.push(chip(formatMode(ov.mode), "chip-accent", "i-cpu"));
   if (inst) {
-    const commit = shortCommit(inst.commit) || shortCommit(inst.version);
-    const url = commitUrl(inst.commit) || commitUrl(inst.version);
-    const label = inst.version && inst.version !== commit ? `${inst.version}${commit ? ` · ${commit}` : ""}` : commit || inst.version || "versão ?";
-    nodes.push(url ? el("span", { class: "chip" }, [el("a", { href: url, target: "_blank", rel: "noopener" }, label)]) : chip(label));
+    const v = versionLabel(inst);
+    nodes.push(v.url ? el("span", { class: "chip", title: v.title || null }, [el("a", { href: v.url, target: "_blank", rel: "noopener" }, v.label)]) : chip(v.label, "", "", v.title));
     if (ov.online && inst.startedAt) nodes.push(chip(`rodando ${formatDuration(now - inst.startedAt) || "agora"}`, "", "i-clock"));
     if (ov.online) nodes.push(chip(`último sinal ${formatAgo(inst.lastSeen, now)}`, "", "i-pulse"));
   }
-  if (ov.lastEventAt) nodes.push(chip(`última ordem ou trade ${formatAgo(ov.lastEventAt, now)}`));
   els.status.replaceChildren(...nodes);
   if (els.modo.value !== state.mode) els.modo.value = state.mode;
 }
@@ -592,7 +580,6 @@ function mainQuote() {
 function renderKpis() {
   const ov = state.overview;
   if (!ov) return;
-  const q = mainQuote();
   const t = ov.totals;
   const open = ov.positions.filter((p) => !p.stale);
   let openPnl = 0;
@@ -605,21 +592,111 @@ function renderKpis() {
       priced += 1;
     }
   }
-  const winPct = t.closed ? (t.winning / t.closed) * 100 : 0;
-  const cards = [
-    kpi("i-wave", "Resultado fechado", formatMoney(t.net, q, { signed: true }), tone(t.net), `${formatMoney(t.gains, q)} ganhos · ${formatMoney(t.losses, q)} perdas`),
-    kpi("i-clock", "Hoje", formatMoney(ov.today.net, q, { signed: true }), tone(ov.today.net), ov.today.closed ? `${formatCount(ov.today.closed)} trades fechados hoje` : "Nenhum trade fechado hoje"),
-    kpi("i-check", "Trades fechados", formatCount(t.closed), "", t.closed ? `${formatWinRate(t.winRate) || "—"} de acerto · ${t.winning} ganhos, ${t.losing} perdas` : "Ainda sem trade fechado", t.closed ? winPct : null),
-    kpi("i-entry", "Posições abertas", formatCount(open.length), "", open.length ? (priced ? `Resultado aberto ${formatMoney(openPnl, q, { signed: true })}` : "Buscando preço…") : "Nenhuma posição aberta", null, priced ? tone(openPnl) : ""),
-    kpi("i-pulse", "Última ordem ou trade", ov.lastEventAt ? formatAgo(ov.lastEventAt) : "—", "", ov.lastEventAt ? formatWhen(ov.lastEventAt) : "Nada gravado ainda"),
-  ];
-  els.kpis.replaceChildren(...cards);
+  const pockets = state.legacy ? [] : shownPockets(ov.signals);
+  const hasMarePairs = pairList().some((p) => quoteOf(p.symbol));
+  const q = hasMarePairs || !pockets.length ? mainQuote() : quoteOf(pockets[0].symbol) || "BRL";
+  const sum = topSummary({
+    mare: { net: t.net, closed: t.closed, winning: t.winning, daily: ov.daily, todayNet: ov.today.net, todayClosed: ov.today.closed, open: open.length, openPnl, priced, lastEventAt: ov.lastEventAt },
+    pockets,
+    garimpoTrades: garimpoTrades(state.garimpoTimeline),
+    quote: q,
+  });
+
+  // O primeiro card é só do mês corrente, no horário de Brasília.
+  const mo = sum.month;
+  const monthName = monthLabel(mo.key);
+  renderModuleKpis(sum, q, monthName);
+  const monthTitle = `Trades fechados de ${monthName}, do dia 1 até agora (horário de Brasília). Desde o começo: ${formatMoney(sum.closed.net, q, { signed: true })}.`;
+
+  if (!sum.hasGarimpo) {
+    els.kpis.replaceChildren(
+      kpi("i-wave", monthName, formatMoney(mo.net, q, { signed: true }), tone(mo.net), mo.closed ? `${formatMoney(mo.gains, q)} ganhos · ${formatMoney(mo.losses, q)} perdas` : `Nenhum trade fechado em ${monthName}`, null, "", monthTitle),
+      kpi("i-clock", "Hoje", formatMoney(ov.today.net, q, { signed: true }), tone(ov.today.net), ov.today.closed ? `${formatCount(ov.today.closed)} trades fechados hoje` : "Nenhum trade fechado hoje"),
+      kpi("i-check", "Trades fechados", formatCount(t.closed), "", t.closed ? `${formatWinRate(t.winRate) || "—"} de acerto · ${t.winning} ganhos, ${t.losing} perdas` : "Ainda sem trade fechado"),
+      kpi("i-entry", "Posições abertas", formatCount(open.length), "", open.length ? (priced ? `Resultado aberto ${formatMoney(openPnl, q, { signed: true })}` : "Buscando preço…") : "Nenhuma posição aberta", null, priced ? tone(openPnl) : ""),
+      kpi("i-pulse", "Última atividade", ov.lastEventAt ? formatAgo(ov.lastEventAt) : "—", "", ov.lastEventAt ? formatWhen(ov.lastEventAt) : "Nada gravado ainda"),
+    );
+    return;
+  }
+
+  // Maré e Garimpo juntos. A linha de baixo de cada card diz quanto vem de cada um.
+  const money = (v) => formatMoney(v, q, { signed: true });
+  const d = sum.today;
+  const tr = sum.trades;
+  const op = sum.open;
+  // Resultado aberto em etiqueta ao lado do número: verde no lucro, vermelho no prejuízo.
+  const openChip = !op.count
+    ? null
+    : op.priced
+      ? el("span", { class: `chip chip-win ${op.pnl > 0 ? "chip-up" : op.pnl < 0 ? "chip-down" : ""}`, title: "Quanto ganharia ou perderia vendendo tudo o que está aberto pelo preço de hoje" }, `${op.pnl > 0 ? "ganhando" : op.pnl < 0 ? "perdendo" : "empatado"} ${formatMoney(Math.abs(op.pnl), q)}`)
+      : el("span", { class: "chip chip-win", title: "Buscando o preço de hoje" }, "buscando preço");
+  els.kpis.replaceChildren(
+    kpi("i-wave", monthName, money(mo.net), tone(mo.net), el("span", { class: "kpi-split" }, [moduleChip("Maré", mo.mare, money), moduleChip("Garimpo", mo.garimpo, money)]), null, "", `${monthTitle} Maré: trades fechados. Garimpo: fatias vendidas no mês, sem o CDI do caixa.`),
+    kpi("i-clock", "Hoje", money(d.net), tone(d.net), el("span", { class: "kpi-split" }, [moduleChip("Maré", d.mare, money), moduleChip("Garimpo", d.garimpo, money)]), null, "", "Trades da Maré fechados hoje e fatias do Garimpo vendidas hoje (horário de Brasília)."),
+    kpi("i-check", "Trades fechados", [formatCount(tr.count), winChip(tr.winPct)], "with-chip", el("span", { class: "kpi-split" }, [countChip("Maré", tr.mare), countChip("Garimpo", tr.garimpo)]), null, "", "No Garimpo, cada fatia vendida conta como um trade fechado. O acerto conta os trades e as vendas que fecharam no lucro."),
+    kpi("i-entry", "Posições abertas", [formatCount(op.count), openChip], "with-chip", el("span", { class: "kpi-split" }, [countChip("Maré", op.mare, "posição aberta", "posições abertas"), countChip("Garimpo", op.garimpo, "fatia aberta", "fatias abertas")]), null, "", "No Garimpo, cada fatia comprada conta como uma posição. O resultado aberto usa o preço de hoje."),
+    kpi("i-pulse", "Última atividade", sum.last ? formatAgo(sum.last) : "—", "", el("span", { class: "kpi-split" }, [whenChip("Maré", sum.lastMare), whenChip("Garimpo", sum.lastGarimpo)]), null, "", "O número grande é a mais recente das duas. Maré: última ordem ou trade. Garimpo: última compra ou venda de fatia."),
+  );
 }
 
-function kpi(icon, label, value, valueTone, detail, bar = null, detailTone = "") {
+/** Etiqueta com o total de um módulo: verde se positivo, vermelha se negativo, neutra no zero. */
+// "M" para a Maré e "G" para o Garimpo; o nome inteiro fica no texto de passar o mouse.
+function moduleChip(name, value, money) {
+  const cls = value > 0 ? "chip-up" : value < 0 ? "chip-down" : "";
+  return el("span", { class: `chip ${cls}`, title: `${name} ${money(value)}` }, el("span", { class: "chip-text" }, [el("span", { class: "chip-initial" }, name[0]), ` ${money(value)}`]));
+}
+
+/** Quantidade de trades de um módulo, em etiqueta neutra ("M 9"). */
+function countChip(name, count, one = "trade fechado", many = "trades fechados") {
+  return el("span", { class: "chip", title: `${name}: ${formatCount(count)} ${count === 1 ? one : many}` }, el("span", { class: "chip-text" }, [el("span", { class: "chip-initial" }, name[0]), ` ${formatCount(count)}`]));
+}
+
+/** Última atividade de um módulo, em etiqueta neutra ("M há 2 h"). */
+function whenChip(name, at) {
+  return el("span", { class: "chip", title: at ? `${name}: ${formatWhen(at)}` : `${name}: nada gravado ainda` }, el("span", { class: "chip-text" }, [el("span", { class: "chip-initial" }, name[0]), ` ${at ? formatAgo(at) : "—"}`]));
+}
+
+/** Acerto ao lado do número: verde de 50% para cima, vermelho abaixo. */
+function winChip(pct) {
+  if (pct == null) return null;
+  return el("span", { class: `chip chip-win ${pct >= 50 ? "chip-up" : "chip-down"}`, title: "Acerto: trades e vendas de fatia que fecharam no lucro" }, `${formatWinRate(pct / 100) || "—"} acerto`);
+}
+
+// Símbolo de cada moeda no círculo do card. Moeda sem símbolo conhecido fica com as iniciais.
+const COIN_SYMBOLS = { BTC: "₿", ETH: "Ξ", SOL: "◎" };
+
+function coinBadge(symbol) {
+  const asset = assetOf(symbol);
+  const glyph = COIN_SYMBOLS[asset];
+  return el("span", { class: `coin${glyph ? " coin-glyph" : ""}`, "data-asset": asset, title: asset }, glyph || asset.slice(0, 4));
+}
+
+// O bot só simula o CDI (nada é aplicado). Os cards de CDI aparecem só quando
+// o rendimento for de verdade: na Maré, quando o sinal disser simulated: false.
+function cdiIsReal(d) {
+  return Boolean(d) && d.simulated === false;
+}
+// O Garimpo não manda essa marca; enquanto for simulado, o CDI dele fica escondido.
+const GARIMPO_CDI_REAL = false;
+
+/** Bolsos do Garimpo como o painel mostra: sem o CDI enquanto ele for só simulado. */
+function shownPockets(signals) {
+  const pockets = garimpoPockets(signals, garimpoPrices());
+  return GARIMPO_CDI_REAL ? pockets : pockets.map(withoutCdi);
+}
+
+const MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+
+/** "2026-12" vira "dezembro". */
+function monthLabel(key) {
+  const m = Number(String(key || "").slice(5, 7));
+  return MONTHS[m - 1] || "este mês";
+}
+
+function kpi(icon, label, value, valueTone, detail, bar = null, detailTone = "", title = "") {
   const kids = [el("span", { class: "kpi-label" }, [svg(icon), label]), el("span", { class: `kpi-value ${valueTone}` }, value), el("span", { class: `kpi-detail ${detailTone}` }, detail)];
   if (bar != null) kids.push(el("span", { class: "kpi-bar", "aria-hidden": "true" }, el("span", { style: `width:${bar.toFixed(1)}%` })));
-  return el("div", { class: "kpi" }, kids);
+  return el("div", { class: "kpi", title: title || null }, kids);
 }
 
 function renderPairs() {
@@ -632,6 +709,7 @@ function renderPairs() {
   }
   if (!state.selected || !pairs.some((p) => p.symbol === state.selected)) state.selected = pairs[0].symbol;
   els.pares.replaceChildren(...pairs.map(pairCard));
+  els.mareTransacoes.replaceChildren(transactionTable(mareRows(), "Nenhuma compra ou venda da Maré ainda."));
 }
 
 function pairCard(pair) {
@@ -646,11 +724,14 @@ function pairCard(pair) {
   const pos = pair.position;
 
   const head = el("div", { class: "pair-head" }, [
-    el("span", { class: "coin", "data-asset": assetOf(pair.symbol) }, assetOf(pair.symbol).slice(0, 4)),
-    el("span", { class: "pair-name" }, [el("strong", {}, pair.symbol), el("span", {}, [formatMarket(pair.market), pair.strategy ? ` · ${pair.strategy}` : ""].join(""))]),
-    el("span", { class: "pair-price" }, [
+    coinBadge(pair.symbol),
+    el("span", { class: "pair-name", title: [formatMarket(pair.market), pair.strategy].filter(Boolean).join(" · ") || null }, [el("strong", {}, pair.symbol)]),
+    // Variação desde o fechamento do último candle diário (21h de Brasília), em etiqueta à esquerda do preço.
+    el("span", { class: "pair-price pair-price-row" }, [
+      change != null
+        ? el("span", { class: `chip chip-day ${change > 0 ? "chip-up" : change < 0 ? "chip-down" : ""}`, title: "Variação desde o fechamento do último candle diário (21h, horário de Brasília)" }, formatSignedPercent(change))
+        : daily ? null : el("span", { class: "faint" }, "buscando preço"),
       el("strong", {}, price != null ? formatQuotePrice(price) : "—"),
-      el("span", { class: tone(change) }, change != null ? `${formatSignedPercent(change)} no dia` : daily ? "" : "buscando preço"),
     ]),
   ]);
 
@@ -666,26 +747,14 @@ function pairCard(pair) {
   if (!active) chips.push(chip("Fora da configuração atual", "chip-warn", "i-info"));
 
   const blocks = [];
-  if (pos) {
-    const u = unrealized(pos, price);
-    const facts = [
-      ["Entrada", formatQuotePrice(pos.entryPrice)],
-      ["Stop", pos.stopPrice != null ? formatQuotePrice(pos.stopPrice) : "—"],
-      ["Quantidade", pos.quantity != null ? String(+pos.quantity.toFixed(8)).replace(".", ",") : "—"],
-      ["Desde", pos.since ? formatWhen(pos.since) : "—"],
-    ];
-    const kids = [
-      el("div", { class: "pair-block-title" }, [svg(pos.positionSide === "short" ? "i-exit" : "i-entry"), pos.positionSide === "short" ? "Vendido (short)" : "Comprado (long)", el("span", { class: `right ${pos.stale ? "faint" : tone(u?.value)}` }, u && !pos.stale ? `${formatMoney(u.value, q, { signed: true })} (${formatSignedPercent(u.pct)})` : "")]),
-      factList(facts),
-    ];
-    if (pos.stopPrice != null && price != null) kids.push(el("span", { class: "faint" }, `Stop a ${formatSignedPercent(((pos.stopPrice - price) / price) * 100)} do preço atual.`));
-    if (pos.stale) kids.push(el("span", { class: "stale-note" }, [svg("i-alert"), STALE_TEXT[pos.staleReason] || "Talvez não exista mais."]));
-    blocks.push(el("div", { class: `pair-block${pos.stale ? " stale" : ""}` }, kids));
-  } else {
+  const info = active ? bandInfo(pair) : null;
+  if (pos) blocks.push(openPositionBlock(pos, price, q, info));
+  const last = lastTradeFor(pair.symbol);
+  if (!pos && last) blocks.push(lastTradeBlock(last, q));
+  if (!pos) {
     blocks.push(el("div", { class: "pair-block" }, [el("div", { class: "pair-block-title" }, [svg("i-shield"), "Fora do mercado"]), el("span", { class: "faint" }, active ? "Sem posição aberta. O bot espera o sinal de entrada." : "Sem posição aberta.")]));
   }
 
-  const info = active ? bandInfo(pair) : null;
   if (info?.position) {
     const p = info.position;
     const x = Math.max(3, Math.min(97, 50 + (p.distancePct / Math.max(info.plan.bandPct, 0.1)) * 17));
@@ -706,21 +775,51 @@ function pairCard(pair) {
   blocks.push(
     el("div", { class: "pair-block" }, [
       el("div", { class: "pair-block-title" }, [svg("i-check"), "Resultado fechado", el("span", { class: `right ${tone(t.net)}` }, t.closed ? formatMoney(t.net, q, { signed: true }) : "—")]),
-      el("span", { class: "faint" }, t.closed ? `${t.closed} trades · ${formatWinRate(t.winRate) || "—"} de acerto · melhor ${formatMoney(pair.best, q, { signed: true })}, pior ${formatMoney(pair.worst, q, { signed: true })}${pair.lastTradeAt ? ` · último ${formatAgo(pair.lastTradeAt)}` : ""}` : "Nenhum trade fechado neste par."),
+      ...(t.closed ? closedStats(t, pair, q) : [el("span", { class: "faint" }, "Nenhum trade fechado neste par.")]),
     ]),
   );
 
+  // CDI só aparece quando for rendimento de verdade. Hoje o bot só simula, então fica escondido.
   const cdi = sigs.cdi?.data;
-  blocks.push(
+  if (cdiIsReal(cdi)) blocks.push(
     el("div", { class: "pair-block" }, [
-      el("div", { class: "pair-block-title" }, [svg("i-coins"), "CDI simulado", el("span", { class: "right gain" }, cdi?.accrued_quote != null ? formatMoney(cdi.accrued_quote, cdi.quote || q, { signed: true }) : "")]),
-      cdi
-        ? el("span", { class: "faint" }, `${cdi.idle_quote != null ? `${formatMoney(cdi.idle_quote, cdi.quote || q)} parados` : ""}${cdi.annual_rate_pct ? ` · ${String(cdi.annual_rate_pct).replace(".", ",")}% ao ano` : ""} · conta à parte, fora do resultado dos trades.`)
-        : el("span", { class: "waiting" }, "Aguardando o bot mandar o rendimento do dinheiro parado."),
+      el("div", { class: "pair-block-title" }, [svg("i-coins"), "CDI", el("span", { class: "right gain" }, cdi?.accrued_quote != null ? formatMoney(cdi.accrued_quote, cdi.quote || q, { signed: true }) : "")]),
+      el("span", { class: "faint" }, `${cdi?.idle_quote != null ? `${formatMoney(cdi.idle_quote, cdi.quote || q)} parados` : ""}${cdi?.annual_rate_pct ? ` · ${String(cdi.annual_rate_pct).replace(".", ",")}% ao ano` : ""} · conta à parte, fora do resultado dos trades.`),
     ]),
   );
 
   return el("article", { class: `pair${pos?.stale ? " stale" : ""}`, "data-symbol": pair.symbol, "data-selected": String(state.selected === pair.symbol), tabindex: "0", title: "Ver no gráfico" }, [head, el("div", { class: "pair-chips" }, chips), ...blocks]);
+}
+
+/* ---------- resumo de cada módulo ---------- */
+
+/**
+ * O mesmo conjunto de cards do topo, com os números de um módulo só:
+ * mês, hoje, trades fechados, posições abertas e última atividade.
+ */
+function moduleKpis(m, q, monthName, kind) {
+  const money = (v) => formatMoney(v, q, { signed: true });
+  const garimpo = kind === "garimpo";
+  const count = (n, one, many) => `${formatCount(n)} ${n === 1 ? one : many}`;
+  const closedWord = garimpo ? ["venda", "vendas"] : ["trade fechado", "trades fechados"];
+  const openChip = !m.open.count
+    ? null
+    : m.open.priced
+      ? el("span", { class: `chip chip-win ${m.open.pnl > 0 ? "chip-up" : m.open.pnl < 0 ? "chip-down" : ""}`, title: "Quanto ganharia ou perderia vendendo tudo o que está aberto pelo preço de hoje" }, `${m.open.pnl > 0 ? "ganhando" : m.open.pnl < 0 ? "perdendo" : "empatado"} ${formatMoney(Math.abs(m.open.pnl), q)}`)
+      : el("span", { class: "chip chip-win", title: "Buscando o preço de hoje" }, "buscando preço");
+  const t = m.trades;
+  return [
+    kpi("i-wave", monthName, money(m.month.net), tone(m.month.net), m.month.closed ? `${count(m.month.closed, ...closedWord)} no mês` : `Nada fechado em ${monthName}`),
+    kpi("i-clock", "Hoje", money(m.today.net), tone(m.today.net), m.today.closed ? `${count(m.today.closed, ...closedWord)} hoje` : "Nada fechado hoje"),
+    kpi("i-check", garimpo ? "Fatias vendidas" : "Trades fechados", [formatCount(t.count), winChip(t.winPct)], "with-chip", t.count ? (t.winning != null ? `${formatCount(t.winning)} no lucro · ${formatCount(t.losing)} no prejuízo` : "Histórico incompleto para o acerto") : garimpo ? "Nenhuma fatia vendida ainda" : "Ainda sem trade fechado"),
+    kpi("i-entry", garimpo ? "Fatias abertas" : "Posições abertas", [formatCount(m.open.count), openChip], "with-chip", m.open.count ? "Resultado a preço de hoje" : garimpo ? "Nenhuma fatia aberta" : "Nenhuma posição aberta"),
+    kpi("i-pulse", "Última atividade", m.last ? formatAgo(m.last) : "—", "", m.last ? formatWhen(m.last) : "Nada gravado ainda"),
+  ];
+}
+
+function renderModuleKpis(sum, q, monthName) {
+  els.mareResumo.replaceChildren(...moduleKpis(sum.modules.mare, q, monthName, "mare"));
+  els.garimpoResumo.replaceChildren(...(sum.hasGarimpo ? moduleKpis(sum.modules.garimpo, q, monthName, "garimpo") : []));
 }
 
 /* ---------- Garimpo ---------- */
@@ -739,32 +838,23 @@ function garimpoPrices() {
 function renderGarimpo() {
   const ov = state.overview;
   if (!ov) return;
-  const pockets = garimpoPockets(ov.signals, garimpoPrices());
+  const pockets = shownPockets(ov.signals);
   if (!pockets.length) {
     els.garimpoResumo.replaceChildren();
     els.garimpoBolsos.replaceChildren(el("p", { class: "waiting" }, state.legacy ? "Este modo da API não mostra o Garimpo." : "O bot ainda não mandou o Garimpo. Os bolsos aparecem depois da primeira vela diária com o módulo ligado."));
-    els.garimpoHistorico.replaceChildren();
+    els.garimpoTransacoes.replaceChildren();
     return;
   }
-  const totals = garimpoTotals(pockets);
-  els.garimpoResumo.replaceChildren(
-    ...totals.flatMap((t) => [
-      kpi("i-coins", `Bolsos (${t.pairs} ${t.pairs === 1 ? "moeda" : "moedas"})`, formatMoney(t.equity, t.quote), "", `Começou com ${formatMoney(t.capital, t.quote)}`),
-      kpi("i-wave", "Resultado do Garimpo", formatMoney(t.result, t.quote, { signed: true }), tone(t.result), t.resultPct != null ? `${formatSignedPercent(t.resultPct)} sobre o capital, com as fatias a preço de hoje` : ""),
-      kpi("i-check", "Lucro já vendido", formatMoney(t.realized, t.quote, { signed: true }), tone(t.realized), `${formatCount(t.closedSlices)} ${t.closedSlices === 1 ? "fatia vendida" : "fatias vendidas"} · ${formatCount(t.openSlices)} ${t.openSlices === 1 ? "aberta" : "abertas"}`),
-      kpi("i-clock", "CDI do caixa", formatMoney(t.cdi, t.quote, { signed: true }), t.cdi ? "gain" : "", `Taxas pagas ${formatMoney(t.fees, t.quote)}`),
-    ]),
-  );
   state.pockets = pockets;
   els.garimpoBolsos.replaceChildren(...pockets.map(pocketCard));
   const trades = garimpoTrades(state.garimpoTimeline).slice(0, 200);
-  els.garimpoHistorico.replaceChildren(...(trades.length ? trades.map(garimpoRow) : [el("li", { class: "tl-empty" }, "Nenhuma compra ou venda do Garimpo ainda.")]));
+  els.garimpoTransacoes.replaceChildren(transactionTable(garimpoRows(trades, pockets), "Nenhuma compra ou venda do Garimpo ainda."));
 }
 
 function pocketCard(p) {
   const q = quoteOf(p.symbol);
   const head = el("div", { class: "pair-head" }, [
-    el("span", { class: "coin", "data-asset": assetOf(p.symbol) }, assetOf(p.symbol).slice(0, 4)),
+    coinBadge(p.symbol),
     el("span", { class: "pair-name" }, [el("strong", {}, p.symbol), el("span", {}, `Garimpo · começou com ${formatMoney(p.capital, q)}`)]),
     el("span", { class: "pair-price" }, [
       el("strong", {}, formatMoney(p.equity, q)),
@@ -803,27 +893,103 @@ function pocketCard(p) {
   blocks.push(
     el("div", { class: "pair-block" }, [
       el("div", { class: "pair-block-title" }, [svg("i-coins"), "Caixa do bolso", el("span", { class: "right" }, formatMoney(p.cash, q))]),
-      el("span", { class: "faint" }, `Lucro vendido ${formatMoney(p.realized, q, { signed: true })} · CDI ${formatMoney(p.cdi, q, { signed: true })} · taxas ${formatMoney(p.fees, q)}${p.at ? ` · atualizado ${formatAgo(p.at)}` : ""}`),
+      el("span", { class: "faint" }, `Lucro vendido ${formatMoney(p.realized, q, { signed: true })}${GARIMPO_CDI_REAL ? ` · CDI ${formatMoney(p.cdi, q, { signed: true })}` : ""} · taxas ${formatMoney(p.fees, q)}${p.at ? ` · atualizado ${formatAgo(p.at)}` : ""}`),
     ]),
   );
   return el("article", { class: "pair pocket", "data-symbol": p.symbol }, [head, el("div", { class: "pair-chips" }, chips), ...blocks]);
 }
 
-function garimpoRow(t) {
-  const q = quoteOf(t.symbol);
-  const sell = t.side === "sell";
-  const title = sell ? `${t.manual ? "Venda manual" : "Venda"} · ${t.symbol} ${formatMoney(t.pnl, q, { signed: true })}` : `Compra · ${t.symbol}`;
-  const text = [
-    `${formatMoney(t.value, q)} a ${formatQuotePrice(t.price)}`,
-    t.manual ? "pedida no painel" : "",
-    sell && t.heldDays != null ? `fatia ficou ${formatCount(t.heldDays)} dias` : "",
-    t.fee != null ? `taxa ${formatMoney(t.fee, q)}` : "",
-  ].filter(Boolean).join(" · ");
-  return el("li", { class: "tl" }, [
-    el("span", { class: `tl-icon ${sell ? (t.pnl >= 0 ? "up" : "down") : "accent"}` }, svg(sell ? "i-check" : "i-entry")),
-    el("div", { class: "tl-body" }, [el("div", { class: "tl-title" }, title), el("div", { class: "tl-text" }, text)]),
-    el("time", { class: "tl-time", datetime: t.day || "" }, t.day ? formatDay(t.day) : "—"),
-  ]);
+/* ---------- tabela de compras e vendas de cada módulo ---------- */
+
+const TX_HEAD = ["Data", "Par", "Tipo", "Preço", "Quantidade", "Valor", "Resultado", "Detalhe"];
+
+/**
+ * Uma linha por compra ou venda: quando, par, tipo, preço, quantidade, valor em
+ * reais, resultado (na venda, ou a preço de hoje se ainda aberta) e detalhe.
+ */
+function transactionTable(rows, empty) {
+  const head = el("thead", {}, el("tr", {}, TX_HEAD.map((h, i) => el("th", { scope: "col", class: i >= 3 && i <= 6 ? "num" : null }, h))));
+  const body = rows.slice(0, 300).map((r) => {
+    const q = quoteOf(r.symbol);
+    const sell = r.side === "sell";
+    const result = r.pnl != null
+      ? el("span", { class: tone(r.pnl) }, `${formatMoney(r.pnl, q, { signed: true })}${r.pct != null ? ` (${formatSignedPercent(r.pct)})` : ""}`)
+      : "—";
+    return el("tr", { class: r.open ? "tx-open" : null }, [
+      el("td", { class: "mono" }, r.at ? formatWhen(r.at) : "—"),
+      el("td", {}, r.symbol),
+      el("td", {}, el("span", { class: `chip chip-side ${sell ? "chip-flat" : "chip-accent"}` }, sell ? "Venda" : r.open ? "Compra · aberta" : "Compra")),
+      el("td", { class: "num" }, r.price != null ? formatQuotePrice(r.price) : "—"),
+      el("td", { class: "num" }, formatQty(r.qty)),
+      el("td", { class: "num" }, r.value != null ? formatMoney(r.value, q) : "—"),
+      el("td", { class: "num" }, result),
+      el("td", { class: "faint" }, r.detail || ""),
+    ]);
+  });
+  if (!body.length) body.push(el("tr", {}, el("td", { colspan: String(TX_HEAD.length), class: "faint" }, empty)));
+  return el("div", { class: "table-wrap tx-wrap" }, el("table", { class: "trades tx" }, [head, el("tbody", {}, body)]));
+}
+
+/** Compras e vendas da Maré a partir dos trades fechados, das ordens de entrada e das posições abertas. */
+function mareRows() {
+  const entries = new Map();
+  for (const item of state.timeline) {
+    if (item.kind === "order" && String(item.record?.role || "").toLowerCase() === "entry" && item.record.clientOrderId) entries.set(item.record.clientOrderId, item.record);
+  }
+  const rows = [];
+  const used = new Set();
+  for (const item of state.timeline) {
+    if (item.kind !== "trade") continue;
+    const t = item.record;
+    const short = String(t.positionSide || "").toLowerCase() === "short";
+    const entry = t.entryClientOrderId ? entries.get(t.entryClientOrderId) : null;
+    if (entry) used.add(entry.clientOrderId);
+    const dur = entry?.occurredAt && t.occurredAt ? formatDuration(t.occurredAt - entry.occurredAt) : "";
+    rows.push({
+      at: t.occurredAt, symbol: t.symbol, side: short ? "buy" : "sell", price: t.exitPrice, qty: t.quantity,
+      value: t.exitPrice != null && t.quantity != null ? t.exitPrice * t.quantity : null,
+      pnl: t.pnlQuote, pct: t.pnlPercent,
+      detail: [formatCloseReason(t.closeReason), dur && `ficou ${dur}`].filter((x) => x && x !== "—").join(" · "),
+    });
+    rows.push({
+      at: entry?.occurredAt ?? null, symbol: t.symbol, side: short ? "sell" : "buy", price: t.entryPrice, qty: t.quantity,
+      value: t.entryPrice != null && t.quantity != null ? t.entryPrice * t.quantity : null,
+      pnl: null, pct: null, detail: entry?.stopPrice != null ? `stop ${formatQuotePrice(entry.stopPrice)}` : "",
+    });
+  }
+  for (const pos of state.overview?.positions || []) {
+    if (pos.stale) continue;
+    const pair = pairList().find((p) => p.symbol === pos.symbol);
+    const u = pair ? unrealized(pos, lastPrice(pair)) : null;
+    rows.push({
+      at: pos.since, symbol: pos.symbol, side: pos.positionSide === "short" ? "sell" : "buy", open: true,
+      price: pos.entryPrice, qty: pos.quantity, value: pos.entryPrice != null && pos.quantity != null ? pos.entryPrice * pos.quantity : null,
+      pnl: u ? u.value : null, pct: u ? u.pct : null,
+      detail: pos.stopPrice != null ? `stop ${formatQuotePrice(pos.stopPrice)}` : "",
+    });
+  }
+  return rows.sort((a, b) => (b.at?.getTime() ?? 0) - (a.at?.getTime() ?? 0));
+}
+
+/** Compras e vendas do Garimpo; a compra de uma fatia ainda aberta mostra o resultado a preço de hoje. */
+function garimpoRows(trades, pockets) {
+  const openSlices = new Map();
+  for (const p of pockets || []) for (const s of p.slices) if (s.id) openSlices.set(`${p.symbol}|${s.id}`, s);
+  return trades.map((t) => {
+    const sell = t.side === "sell";
+    const open = !sell ? openSlices.get(`${t.symbol}|${t.sliceId}`) : null;
+    const cost = sell && t.value != null && t.pnl != null ? t.value - t.pnl - (t.fee ?? 0) : null;
+    return {
+      at: t.at, symbol: t.symbol, side: t.side, open: Boolean(open), price: t.price, qty: t.quantity, value: t.value,
+      pnl: sell ? t.pnl : open?.gain ?? null,
+      pct: sell ? (cost ? (t.pnl / cost) * 100 : null) : open?.gainPct ?? null,
+      detail: [
+        sell && t.manual ? "venda manual" : sell ? "alvo de +100%" : "",
+        sell && t.heldDays != null ? `fatia ficou ${formatCount(t.heldDays)} dias` : "",
+        t.fee != null ? `taxa ${formatMoney(t.fee, quoteOf(t.symbol))}` : "",
+      ].filter(Boolean).join(" · "),
+    };
+  });
 }
 
 /* ---------- venda manual de uma fatia do Garimpo ---------- */
@@ -967,6 +1133,124 @@ function plainPercent(value) {
 function formatDay(day) {
   const [y, m, d] = String(day).slice(0, 10).split("-");
   return y && m && d ? `${d}/${m}/${y.slice(2)}` : String(day);
+}
+
+/* ---------- posição da Maré: aberta e última fechada ---------- */
+
+function formatQty(v) {
+  return v != null ? String(+Number(v).toFixed(8)).replace(".", ",") : "—";
+}
+
+/** Resultado em etiqueta à direita do título: "+R$ 322,90 · +10,76%", verde ou vermelho. */
+function resultChip(value, pct, q) {
+  const cls = value > 0 ? "chip-up" : value < 0 ? "chip-down" : "";
+  const text = `${formatMoney(value, q, { signed: true })}${pct != null ? ` · ${formatSignedPercent(pct)}` : ""}`;
+  return el("span", { class: `chip pos-result ${cls}`, title: value > 0 ? "Lucro" : value < 0 ? "Prejuízo" : "Empatado" }, text);
+}
+
+function sideChip(text, cls) {
+  return el("span", { class: `chip chip-side ${cls}` }, text);
+}
+
+/** Posição aberta: o que comprou, por quanto vende, lucro agora, stop, quantidade e quando comprou. */
+function openPositionBlock(pos, price, q, info) {
+  const short = pos.positionSide === "short";
+  const u = unrealized(pos, price);
+  const value = pos.entryPrice != null && pos.quantity != null ? pos.entryPrice * pos.quantity : null;
+  // A Maré sai no fechamento diário que cruza a banda da média (ou no stop).
+  const exit = info?.position ? (short ? info.position.upper : info.position.lower) : null;
+  const profit = u && !pos.stale ? resultChip(u.value, u.pct, q) : null;
+  const now = u && !pos.stale && value != null ? value + u.value : null;
+  // Quanto um preço fica acima ou abaixo da entrada, do ponto de vista da posição.
+  const vsEntry = (level) => {
+    if (level == null || !pos.entryPrice) return "";
+    const pct = ((level - pos.entryPrice) / pos.entryPrice) * 100 * (short ? -1 : 1);
+    return ` (${formatSignedPercent(pct)})`;
+  };
+  const facts = [
+    [short ? "Vendeu a" : "Comprou a", formatQuotePrice(pos.entryPrice)],
+    [short ? "Valor da venda" : "Valor pago", value != null ? formatMoney(value, q) : "—"],
+    ["Quantidade", formatQty(pos.quantity)],
+    ["Valendo agora", now != null ? formatMoney(now, q) : "—"],
+    [short ? "Recompra se fechar acima de" : "Vende se fechar abaixo de", exit != null ? `${formatQuotePrice(exit)}${vsEntry(exit)}` : "—"],
+    ["Stop", pos.stopPrice != null ? `${formatQuotePrice(pos.stopPrice)}${vsEntry(pos.stopPrice)}` : "—"],
+    [short ? "Vendeu em" : "Comprou em", pos.since ? formatWhen(pos.since) : "—"],
+  ];
+  const kids = [
+    el("div", { class: "pair-block-title pos-title" }, [sideChip(short ? "Venda (short)" : "Compra", short ? "chip-down" : "chip-up"), el("span", { class: "pos-label" }, "Aberta"), profit]),
+    factList(facts),
+  ];
+  if (pos.stale) kids.push(el("span", { class: "stale-note" }, [svg("i-alert"), STALE_TEXT[pos.staleReason] || "Talvez não exista mais."]));
+  const hint = `Não há preço-alvo: a Maré vende no fechamento diário (21h de Brasília) que ficar abaixo do nível de venda${pos.stopPrice != null ? ", ou antes, se o preço tocar o stop" : ""}. O nível sobe junto com a média. Entre parênteses, a distância do preço de compra.`;
+  return el("div", { class: `pair-block${pos.stale ? " stale" : ""}`, title: hint }, kids);
+}
+
+/** Último trade fechado do par, com a ordem de entrada para saber quando comprou e o stop. */
+function lastTradeFor(symbol) {
+  let trade = null;
+  for (const item of state.timeline) {
+    if (item.kind !== "trade" || item.record?.symbol !== symbol) continue;
+    if (!trade || (item.record.occurredAt?.getTime() ?? 0) > (trade.occurredAt?.getTime() ?? 0)) trade = item.record;
+  }
+  if (!trade) return null;
+  let entry = null;
+  if (trade.entryClientOrderId) {
+    for (const item of state.timeline) {
+      if (item.kind === "order" && item.record?.clientOrderId === trade.entryClientOrderId) entry = item.record;
+    }
+  }
+  return { trade, entry };
+}
+
+function lastTradeBlock({ trade, entry }, q) {
+  const short = String(trade.positionSide || "").toLowerCase() === "short";
+  const pnl = trade.pnlQuote;
+  const facts = [
+    [short ? "Vendeu a" : "Comprou a", formatQuotePrice(trade.entryPrice)],
+    [short ? "Recomprou a" : "Vendeu a", formatQuotePrice(trade.exitPrice)],
+    ["Stop", entry?.stopPrice != null ? formatQuotePrice(entry.stopPrice) : "—"],
+    ["Quantidade", formatQty(trade.quantity)],
+    [short ? "Vendeu em" : "Comprou em", entry?.occurredAt ? formatWhen(entry.occurredAt) : "—"],
+    [short ? "Recomprou em" : "Vendeu em", trade.occurredAt ? formatWhen(trade.occurredAt) : "—"],
+  ];
+  return el("div", { class: "pair-block" }, [
+    el("div", { class: "pair-block-title pos-title" }, [
+      sideChip(short ? "Recompra" : "Venda", "chip-flat"),
+      el("span", { class: "pos-label" }, "Última"),
+      pnl != null ? resultChip(pnl, trade.pnlPercent, q) : null,
+    ]),
+    factList(facts),
+  ]);
+}
+
+/**
+ * Resultado fechado do par: uma faixa com três números (trades, acerto, último)
+ * e, embaixo, o pior e o melhor trade nas pontas de uma barra.
+ */
+function closedStats(t, pair, q) {
+  const stat = (value, label, cls = "") => el("div", { class: "stat" }, [el("strong", { class: cls }, value), el("span", {}, label)]);
+  const win = t.winRate != null ? t.winRate * 100 : null;
+  const strip = el("div", { class: "stat-strip" }, [
+    stat(formatCount(t.closed), t.closed === 1 ? "trade" : "trades"),
+    stat(formatWinRate(t.winRate) || "—", "acerto", win == null ? "" : win >= 50 ? "gain" : "loss"),
+    stat(pair.lastTradeAt ? formatAgo(pair.lastTradeAt).replace(/^há /, "") : "—", "desde o último"),
+  ]);
+  const worst = pair.worst ?? 0;
+  const best = pair.best ?? 0;
+  const span = Math.abs(worst) + Math.abs(best) || 1;
+  const lossW = (Math.abs(Math.min(worst, 0)) / span) * 100;
+  const gainW = (Math.max(best, 0) / span) * 100;
+  const range = el("div", { class: "range" }, [
+    el("div", { class: "range-ends" }, [
+      el("span", {}, [el("small", {}, "pior"), el("b", { class: tone(worst) }, formatMoney(worst, q, { signed: true }))]),
+      el("span", {}, [el("small", {}, "melhor"), el("b", { class: tone(best) }, formatMoney(best, q, { signed: true }))]),
+    ]),
+    el("div", { class: "range-bar", "aria-hidden": "true" }, [
+      el("i", { class: "loss-part", style: `width:${lossW.toFixed(1)}%` }),
+      el("i", { class: "gain-part", style: `width:${gainW.toFixed(1)}%` }),
+    ]),
+  ]);
+  return [strip, range];
 }
 
 function factList(facts) {
@@ -1200,108 +1484,11 @@ function renderBars(container, rows, q) {
   );
 }
 
-/* ---------- linha do tempo ---------- */
+/* ---------- histórico mais antigo ---------- */
 
+/** O painel não mostra mais a linha do tempo; só o botão de buscar trades mais antigos. */
 function renderTimeline() {
-  const items = state.timeline.filter((i) => {
-    if (!state.tlFilter) return true;
-    if (state.tlFilter === "signal") return Boolean(i.signal);
-    return i.kind === state.tlFilter;
-  });
-  const shown = items.slice(0, 300);
-  const out = [];
-  let day = "";
-  for (const item of shown) {
-    const key = brasiliaDayKey(item.occurredAt);
-    if (key !== day) {
-      day = key;
-      out.push(el("li", { class: "tl-day" }, dayLabel(item.occurredAt)));
-    }
-    out.push(timelineRow(item));
-  }
-  if (!out.length) out.push(el("li", { class: "tl-empty" }, "Nada por aqui ainda."));
-  els.linha.replaceChildren(...out);
   els.maisLinha.hidden = state.cursor.done || state.example || state.legacy;
-}
-
-function timelineRow(item) {
-  const d = describeItem(item);
-  return el("li", { class: `tl${state.freshIds.has(item.id) ? " fresh" : ""}` }, [
-    el("span", { class: `tl-icon ${d.tone}` }, svg(d.icon)),
-    el("div", { class: "tl-body" }, [el("div", { class: "tl-title" }, d.title), d.text ? el("div", { class: "tl-text" }, d.text) : null]),
-    el("time", { class: "tl-time", datetime: item.occurredAt.toISOString() }, clock(item.occurredAt)),
-  ]);
-}
-
-/** Frase de cada item da linha do tempo. */
-function describeItem(item) {
-  const q = quoteOf(item.symbol);
-  if (item.signal) {
-    const d = item.signal.data;
-    const where = item.symbol || "todos os pares";
-    if (item.kind === "regime") {
-      const r = REGIME_TEXT[d.state] || { label: d.state, tone: "flat" };
-      const parts = [d.price && `preço ${formatQuotePrice(d.price)}`, d.ma_long && `média ${d.ma_long_period || 200}d ${formatQuotePrice(d.ma_long)}`, d.ma_slope_pct != null && `inclinação ${formatSignedPercent(d.ma_slope_pct)}`, d.adx && `ADX ${String(d.adx).replace(".", ",")}`].filter(Boolean);
-      return { icon: "i-wave", tone: r.tone === "up" ? "up" : r.tone === "down" ? "down" : "info", title: `Mercado em ${r.label.toLowerCase()} · ${where}`, text: parts.join(" · ") };
-    }
-    if (item.kind === "news_brake") {
-      const action = { alert: "Alerta de notícia", block: d.enforced ? "Freio bloqueou compras novas" : "Freio bloquearia compras novas (só registro)", release: "Freio liberado" }[d.action] || "Freio de notícias";
-      const text = [d.headline, d.source && `fonte: ${d.source}`, d.target && `alvo: ${d.target}`, d.value_usd && `US$ ${Number(d.value_usd).toLocaleString("pt-BR")}`, d.reason].filter(Boolean).join(" · ");
-      return { icon: "i-brake", tone: d.action === "release" ? "up" : d.enforced && d.action === "block" ? "down" : "warn", title: `${action} · ${where}`, text };
-    }
-    if (item.kind === GARIMPO_KIND) {
-      const n = (d.trades || []).length;
-      return { icon: "i-coins", tone: "accent", title: `Garimpo · ${where}`, text: n ? `${n} ${n === 1 ? "operação" : "operações"} no dia` : "sem compra nem venda no dia" };
-    }
-    const cq = d.quote || q;
-    return { icon: "i-coins", tone: "accent", title: `CDI simulado · ${where}`, text: [d.idle_quote != null && `${formatMoney(d.idle_quote, cq)} parados`, d.yield_quote != null && `renderam ${formatMoney(d.yield_quote, cq)}`, d.accrued_quote != null && `acumulado ${formatMoney(d.accrued_quote, cq)}`, d.annual_rate_pct && `${String(d.annual_rate_pct).replace(".", ",")}% ao ano`].filter(Boolean).join(" · ") };
-  }
-  const r = item.record;
-  if (item.kind === "trade") {
-    const pnl = r.pnlQuote ?? 0;
-    return {
-      icon: pnl >= 0 ? "i-check" : "i-x",
-      tone: pnl >= 0 ? "up" : "down",
-      title: `Trade fechado · ${r.symbol} ${formatMoney(pnl, q, { signed: true })}`,
-      text: [`${r.positionSide === "short" ? "Vendido" : "Comprado"} a ${formatQuotePrice(r.entryPrice)}, saiu a ${formatQuotePrice(r.exitPrice)}${r.pnlPercent != null ? ` (${formatSignedPercent(r.pnlPercent)})` : ""}`, formatCloseReason(r.closeReason), r.strategy].filter((x) => x && x !== "—").join(" · "),
-    };
-  }
-  const dead = /reject|cancel|expired/i.test(r.status);
-  const role = String(r.role || "").toLowerCase();
-  const sim = r.simulated || r.mode === "dry_run" ? " simulada" : "";
-  let title = `${formatRole(role)} · ${r.symbol}`;
-  let icon = "i-info";
-  let t = "info";
-  let text = [];
-  if (role === "entry") {
-    const short = r.positionSide === "short";
-    title = `${short ? "Venda" : "Compra"}${sim} · ${r.symbol}`;
-    icon = short ? "i-exit" : "i-entry";
-    t = "up";
-    text.push(`${r.quantity != null ? `${String(+r.quantity.toFixed(8)).replace(".", ",")} a ` : ""}${formatQuotePrice(r.price)}`);
-  } else if (role === "stop") {
-    title = `Stop colocado · ${r.symbol}`;
-    icon = "i-shield";
-    t = "warn";
-    text.push(`em ${formatQuotePrice(r.stopPrice ?? r.price)}`);
-  } else if (role === "take_profit") {
-    title = `Alvo colocado · ${r.symbol}`;
-    icon = "i-flag";
-    t = "accent";
-    text.push(`em ${formatQuotePrice(r.price ?? r.stopPrice)}`);
-  } else if (role === "exit" || role === "flatten") {
-    title = `${role === "flatten" ? "Zeragem" : "Saída"}${sim} · ${r.symbol}`;
-    icon = "i-exit";
-    t = "info";
-    if (r.price) text.push(`a ${formatQuotePrice(r.price)}`);
-  }
-  if (dead) {
-    t = "down";
-    text.unshift(formatStatus(r.status));
-  }
-  if (r.strategy) text.push(r.strategy);
-  if (r.market) text.push(formatMarket(r.market));
-  return { icon, tone: t, title, text: text.join(" · ") };
 }
 
 /* ---------- tabela de trades ---------- */
@@ -1349,35 +1536,16 @@ function renderTable() {
   });
   if (!body.length) body.push(el("tr", {}, el("td", { colspan: "9", class: "faint" }, "Nenhum trade fechado.")));
   els.tabela.querySelector("tbody").replaceChildren(...body);
-  const more = state.cursor.done ? "" : " Há trades mais antigos: use Carregar mais antigos na linha do tempo.";
+  const more = state.cursor.done ? "" : " Há trades mais antigos: use Carregar mais antigos aqui embaixo.";
   els.notaTabela.textContent = `${rows.length} trades${rows.length > 500 ? ", mostrando os 500 primeiros da ordem escolhida" : ""}. Resultado com a estimativa de taxa quando o bot a inclui.${more}`;
 }
 
-/* ---------- glossário e utilidades ---------- */
+/* ---------- utilidades ---------- */
 
-function renderGlossary() {
-  els.glossario.replaceChildren(...GLOSSARY.map((g) => el("div", {}, [el("dt", {}, g.term), el("dd", {}, g.text)])));
-}
-
-const clockFormat = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" });
 const whenFormat = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
-const dayFormat = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", weekday: "long", day: "2-digit", month: "long" });
-
-function clock(date) {
-  return clockFormat.format(date);
-}
 
 function formatWhen(date) {
   return date instanceof Date && !Number.isNaN(date.getTime()) ? whenFormat.format(date) : "—";
-}
-
-function dayLabel(date) {
-  const key = brasiliaDayKey(date);
-  const today = brasiliaDayKey(new Date());
-  const yesterday = brasiliaDayKey(new Date(Date.now() - 86_400_000));
-  if (key === today) return "Hoje";
-  if (key === yesterday) return "Ontem";
-  return dayFormat.format(date);
 }
 
 function tone(value) {
