@@ -645,7 +645,7 @@ function renderKpis() {
   els.kpis.replaceChildren(
     kpi("i-wave", monthName, money(mo.net), tone(mo.net), el("span", { class: "kpi-split" }, [moduleChip("Maré", mo.mare, money), moduleChip("Garimpo", mo.garimpo, money)]), null, "", `${monthTitle} Maré: trades fechados. Garimpo: fatias vendidas no mês, sem o CDI do caixa.`),
     kpi("i-clock", "Hoje", money(d.net), tone(d.net), el("span", { class: "kpi-split" }, [moduleChip("Maré", d.mare, money), moduleChip("Garimpo", d.garimpo, money)]), null, "", "Trades da Maré fechados hoje e fatias do Garimpo vendidas hoje (horário de Brasília)."),
-    kpi("i-check", "Trades fechados", formatCount(tr.count), "", tr.count ? `${tr.winPct != null ? `${formatWinRate(tr.winPct / 100) || "—"} de acerto · ` : ""}${split(formatCount(tr.mare), `${formatCount(tr.garimpo)} ${tr.garimpo === 1 ? "venda" : "vendas"}`)}` : "Ainda sem trade nem venda de fatia", tr.winPct, "", "No Garimpo, cada fatia vendida conta como um trade fechado."),
+    kpi("i-check", "Trades fechados", [formatCount(tr.count), winChip(tr.winPct)], "with-chip", el("span", { class: "kpi-split" }, [countChip("Maré", tr.mare), countChip("Garimpo", tr.garimpo)]), tr.winPct, "", "No Garimpo, cada fatia vendida conta como um trade fechado. O acerto conta os trades e as vendas que fecharam no lucro."),
     kpi("i-entry", "Posições abertas", formatCount(op.count), "", openDetail, null, op.priced ? tone(op.pnl) : "", "No Garimpo, cada fatia comprada conta como uma posição. O resultado aberto usa o preço de hoje."),
     kpi("i-pulse", "Última ordem ou trade", sum.last ? formatAgo(sum.last) : "—", "", sum.last ? formatWhen(sum.last) : "Nada gravado ainda", null, "", "A mais recente entre a Maré e as compras e vendas do Garimpo."),
   );
@@ -656,6 +656,17 @@ function renderKpis() {
 function moduleChip(name, value, money) {
   const cls = value > 0 ? "chip-up" : value < 0 ? "chip-down" : "";
   return el("span", { class: `chip ${cls}`, title: `${name} ${money(value)}` }, el("span", { class: "chip-text" }, `${name[0]} ${money(value)}`));
+}
+
+/** Quantidade de trades de um módulo, em etiqueta neutra ("M 9"). */
+function countChip(name, count) {
+  return el("span", { class: "chip", title: `${name}: ${formatCount(count)} ${count === 1 ? "trade fechado" : "trades fechados"}` }, el("span", { class: "chip-text" }, `${name[0]} ${formatCount(count)}`));
+}
+
+/** Acerto ao lado do número: verde de 50% para cima, vermelho abaixo. */
+function winChip(pct) {
+  if (pct == null) return null;
+  return el("span", { class: `chip chip-win ${pct >= 50 ? "chip-up" : "chip-down"}`, title: "Acerto: trades e vendas de fatia que fecharam no lucro" }, `${formatWinRate(pct / 100) || "—"} acerto`);
 }
 
 const MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
