@@ -6,6 +6,7 @@ import {
   CommandError,
   commandStatusText,
   estimateManualSale,
+  estimateMareSale,
   needsConfirmWord,
   newCommandId,
   postSellCommand,
@@ -108,5 +109,25 @@ describe("venda manual do Garimpo", () => {
     const b = newCommandId();
     assert.notEqual(a, b);
     assert.match(a, /^[A-Za-z0-9_-]{8,64}$/);
+  });
+});
+
+describe("venda manual da Maré", () => {
+  test("estimativa usa a conta do bot: taxa de 0,1% na compra e na venda", () => {
+    const est = estimateMareSale({ quantity: 0.00625, entryPrice: 480000 }, 500000);
+    assert.ok(Math.abs(est.value - 3125) < 1e-9);
+    assert.ok(Math.abs(est.fee - 0.001 * 0.00625 * 980000) < 1e-9); // 6,125
+    assert.ok(Math.abs(est.pnl - (125 - 6.125)) < 1e-9);
+    assert.ok(Math.abs(est.pnlPct - (118.875 / 3000) * 100) < 1e-9);
+    assert.equal(estimateMareSale({ quantity: 1, entryPrice: 1 }, 0), null);
+  });
+
+  test("o pedido da Maré vai sem fatia", async () => {
+    const { impl, calls } = fakeFetch(() => ({ status: 201, body: { command: { id: "cmd-2", kind: "mare_sell", status: "pending", symbol: "BTCBRL", slice_id: "", mode: "dry_run" } } }));
+    const c = await postSellCommand("https://api.test", "chave", { id: "cmd-2", kind: "mare_sell", mode: "dry_run", symbol: "BTCBRL" }, { fetchImpl: impl });
+    assert.equal(c.kind, "mare_sell");
+    assert.deepEqual(JSON.parse(calls[0].init.body), { kind: "mare_sell", mode: "dry_run", symbol: "BTCBRL", confirm: true });
+    assert.equal(commandStatusText({ ...c, status: "done" }), "Posição vendida.");
+    assert.equal(commandStatusText({ kind: "garimpo_sell", status: "done" }), "Fatia vendida.");
   });
 });

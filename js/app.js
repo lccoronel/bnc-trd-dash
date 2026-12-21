@@ -42,8 +42,10 @@ import {
 import { sampleCandles, sampleLive } from "./sample-live.js";
 import {
   LIVE_CONFIRM_WORD,
+  MARE_SELL,
   commandStatusText,
   estimateManualSale,
+  estimateMareSale,
   needsConfirmWord,
   newCommandId,
   postSellCommand,
@@ -185,6 +187,12 @@ function boot() {
     renderTable();
   });
   els.pares.addEventListener("click", (event) => {
+    const sell = event.target.closest("button[data-mare-sell]");
+    if (sell) {
+      event.stopPropagation();
+      openMareSale(sell.dataset.mareSell);
+      return;
+    }
     const card = event.target.closest("[data-symbol]");
     if (!card || event.target.closest("a")) return;
     selectPair(card.dataset.symbol);
@@ -748,11 +756,20 @@ function pairCard(pair) {
 
   const blocks = [];
   const info = active ? bandInfo(pair) : null;
-  if (pos) blocks.push(openPositionBlock(pos, price, q, info));
+  if (pos) blocks.push(openPositionBlock(pos, price, q, info, active && canSellMare(pos)));
   const last = lastTradeFor(pair.symbol);
   if (!pos && last) blocks.push(lastTradeBlock(last, q));
   if (!pos) {
-    blocks.push(el("div", { class: "pair-block" }, [el("div", { class: "pair-block-title" }, [svg("i-shield"), "Fora do mercado"]), el("span", { class: "faint" }, active ? "Sem posição aberta. O bot espera o sinal de entrada." : "Sem posição aberta.")]));
+    const waiting = mareAwaitsCross(sigs.mare);
+    const text = !active
+      ? "Sem posição aberta."
+      : waiting
+        ? `Vendida na mão pelo painel. A Maré só compra de novo depois de um fechamento diário abaixo da linha de baixo${info?.position?.lower != null ? ` (hoje ${formatQuotePrice(info.position.lower)})` : ""} e, depois, um fechamento acima da linha de cima.`
+        : "Sem posição aberta. O bot espera o sinal de entrada.";
+    blocks.push(el("div", { class: "pair-block" }, [
+      el("div", { class: "pair-block-title" }, [svg("i-shield"), "Fora do mercado", waiting ? el("span", { class: "chip chip-warn right", title: "Depois da venda manual, a Maré espera um novo cruzamento antes de comprar" }, "esperando cruzamento") : null]),
+      el("span", { class: "faint" }, text),
+    ]));
   }
 
   if (info?.position) {
@@ -1009,9 +1026,9 @@ function openSale(symbol, sliceId) {
   if (!found) return;
   const { pocket, slice } = found;
   const mode = saleMode(pocket);
-  if (state.sale?.symbol !== symbol || state.sale?.sliceId !== sliceId || state.sale?.done) {
+  if (state.sale?.kind !== "garimpo_sell" || state.sale?.symbol !== symbol || state.sale?.sliceId !== sliceId || state.sale?.done) {
     // Um id por fatia enquanto o diálogo não termina: apertar de novo não cria outro pedido.
-    state.sale = { id: newCommandId(), symbol, sliceId, mode, sent: false, done: false, controller: null };
+    state.sale = { id: newCommandId(), kind: "garimpo_sell", symbol, sliceId, mode, sent: false, done: false, controller: null };
   }
   const q = quoteOf(symbol);
   const est = estimateManualSale(slice, pocket.price);
@@ -1036,6 +1053,48 @@ function openSale(symbol, sliceId) {
   els.vendaPalavraCampo.hidden = !needsConfirmWord(mode);
   els.vendaPalavra.value = "";
   els.vendaConfirmar.textContent = live ? "Vender com dinheiro real" : "Vender fatia (simulado)";
+  els.vendaConfirmar.disabled = state.example;
+  els.vendaFechar.textContent = "Cancelar";
+  setSaleError(state.example ? "Estes são dados de exemplo: a venda só funciona com a API de verdade." : "");
+  els.vendaEstado.textContent = state.sale.sent ? "Este pedido já foi enviado. Confirmar de novo só pergunta pelo mesmo pedido." : "";
+  renderSaleKey();
+  els.venda.showModal();
+}
+
+/** Venda manual da posição da Maré num par: o mesmo diálogo da fatia do Garimpo. */
+function openMareSale(symbol) {
+  const pair = pairList().find((p) => p.symbol === symbol);
+  const pos = pair?.position;
+  if (!pair || !canSellMare(pos)) return;
+  const mode = state.overview?.mode || "dry_run";
+  if (state.sale?.kind !== MARE_SELL || state.sale?.symbol !== symbol || state.sale?.done) {
+    // Um id por posição enquanto o diálogo não termina: apertar de novo não cria outro pedido.
+    state.sale = { id: newCommandId(), kind: MARE_SELL, symbol, sliceId: "", mode, sent: false, done: false, controller: null };
+  }
+  const q = quoteOf(symbol);
+  const price = lastPrice(pair);
+  const est = estimateMareSale(pos, price);
+  const live = mode === "live";
+  els.vendaTitulo.textContent = `Vender agora a posição da Maré · ${symbol}`;
+  els.vendaResumo.replaceChildren(
+    factList([
+      ["Modo", live ? "Dinheiro real" : formatMode(mode)],
+      ["Comprou a", formatQuotePrice(pos.entryPrice)],
+      ["Quantidade", formatQty(pos.quantity)],
+      ["Preço agora", est ? formatQuotePrice(est.price) : "—"],
+      ["Valor da venda", est ? formatMoney(est.value, q) : "—"],
+      ["Resultado", est?.pnl != null ? `${formatMoney(est.pnl, q, { signed: true })} (${formatSignedPercent(est.pnlPct)})` : "—"],
+      ["Taxa (0,1% na compra e na venda)", est ? formatMoney(est.fee, q) : "—"],
+    ]),
+    el("p", { class: "hint" }, `É uma estimativa com o preço desta tela. O bot vende a posição inteira no preço do momento em que pegar o pedido (até 15 segundos depois), sem esperar o fechamento das 21h.${live ? "" : " Simulado: nenhuma ordem vai para a Binance."}`),
+  );
+  const info = bandInfo(pair);
+  const lower = info?.position?.lower;
+  els.vendaRegra.className = "hint";
+  els.vendaRegra.textContent = `Depois da venda, a Maré não compra ${symbol} de novo só porque o preço segue acima da faixa: ela espera um fechamento diário abaixo da linha de baixo${lower != null ? ` (hoje ${formatQuotePrice(lower)})` : ""} e compra no primeiro fechamento acima da linha de cima depois disso.`;
+  els.vendaPalavraCampo.hidden = !needsConfirmWord(mode);
+  els.vendaPalavra.value = "";
+  els.vendaConfirmar.textContent = live ? "Vender com dinheiro real" : "Vender posição (simulado)";
   els.vendaConfirmar.disabled = state.example;
   els.vendaFechar.textContent = "Cancelar";
   setSaleError(state.example ? "Estes são dados de exemplo: a venda só funciona com a API de verdade." : "");
@@ -1076,7 +1135,7 @@ async function confirmSale() {
   els.vendaConfirmar.disabled = true;
   els.vendaEstado.textContent = "Enviando o pedido…";
   try {
-    const sent = await postSellCommand(state.apiBaseUrl, key, { id: sale.id, mode: sale.mode, symbol: sale.symbol, sliceId: sale.sliceId }, { signal: controller.signal });
+    const sent = await postSellCommand(state.apiBaseUrl, key, { id: sale.id, kind: sale.kind, mode: sale.mode, symbol: sale.symbol, sliceId: sale.sliceId }, { signal: controller.signal });
     sale.sent = true;
     if (!readCommandKey() && els.vendaLembrar.checked) writeCommandKey(key);
     els.vendaEstado.textContent = commandStatusText(sent);
@@ -1107,7 +1166,9 @@ function finishSale(sale, command) {
   els.vendaFechar.textContent = "Fechar";
   const r = command.result;
   const q = quoteOf(sale.symbol);
-  if (command.status === "done" && r) {
+  if (command.status === "done" && r && sale.kind === MARE_SELL) {
+    els.vendaEstado.textContent = `Posição vendida a ${formatQuotePrice(r.price)}, no valor de ${formatMoney(r.value, q)}, com resultado de ${formatMoney(r.pnl, q, { signed: true })}. A Maré agora espera um fechamento abaixo da faixa antes de comprar ${sale.symbol} de novo.`;
+  } else if (command.status === "done" && r) {
     els.vendaEstado.textContent = `Fatia vendida a ${formatQuotePrice(r.price)}. Entraram ${formatMoney(r.value, q)} no caixa, com resultado de ${formatMoney(r.pnl, q, { signed: true })}.`;
   } else {
     els.vendaEstado.textContent = commandStatusText(command);
@@ -1152,8 +1213,21 @@ function sideChip(text, cls) {
   return el("span", { class: `chip chip-side ${cls}` }, text);
 }
 
+/** A Maré vende na mão só a posição comprada no spot que ainda existe. */
+function canSellMare(pos) {
+  if (!pos || pos.stale) return false;
+  if (String(pos.positionSide || "long").toLowerCase() !== "long") return false;
+  return (pos.market || "spot") === "spot";
+}
+
+/** O último sinal da Maré diz que o par espera um novo cruzamento depois da venda manual. */
+function mareAwaitsCross(sig) {
+  const d = sig?.data;
+  return Boolean(d && d.await_cross === true && String(d.position || "").toLowerCase() === "cash");
+}
+
 /** Posição aberta: o que comprou, por quanto vende, lucro agora, stop, quantidade e quando comprou. */
-function openPositionBlock(pos, price, q, info) {
+function openPositionBlock(pos, price, q, info, sellable = false) {
   const short = pos.positionSide === "short";
   const u = unrealized(pos, price);
   const value = pos.entryPrice != null && pos.quantity != null ? pos.entryPrice * pos.quantity : null;
@@ -1181,6 +1255,7 @@ function openPositionBlock(pos, price, q, info) {
     factList(facts),
   ];
   if (pos.stale) kids.push(el("span", { class: "stale-note" }, [svg("i-alert"), STALE_TEXT[pos.staleReason] || "Talvez não exista mais."]));
+  if (sellable) kids.push(el("button", { type: "button", class: "button button-ghost button-small", "data-mare-sell": pos.symbol, title: "Pede ao bot para vender esta posição agora, no preço do momento" }, "Vender agora"));
   const hint = `Não há preço-alvo: a Maré vende no fechamento diário (21h de Brasília) que ficar abaixo do nível de venda${pos.stopPrice != null ? ", ou antes, se o preço tocar o stop" : ""}. O nível sobe junto com a média. Entre parênteses, a distância do preço de compra.`;
   return el("div", { class: `pair-block${pos.stale ? " stale" : ""}`, title: hint }, kids);
 }
@@ -1215,7 +1290,7 @@ function lastTradeBlock({ trade, entry }, q) {
   ];
   return el("div", { class: "pair-block" }, [
     el("div", { class: "pair-block-title pos-title" }, [
-      sideChip(short ? "Recompra" : "Venda", "chip-flat"),
+      sideChip(String(trade.closeReason || "").toLowerCase() === "manual" ? "Venda manual" : short ? "Recompra" : "Venda", "chip-flat"),
       el("span", { class: "pos-label" }, "Última"),
       pnl != null ? resultChip(pnl, trade.pnlPercent, q) : null,
     ]),
@@ -1462,7 +1537,7 @@ async function renderPerformance() {
 }
 
 function reasonIcon(reason) {
-  return { stop: "i-shield", take_profit: "i-flag", signal: "i-wave", flatten: "i-x", exchange: "i-alert" }[reason] || "i-info";
+  return { stop: "i-shield", take_profit: "i-flag", signal: "i-wave", manual: "i-check", flatten: "i-x", exchange: "i-alert" }[reason] || "i-info";
 }
 
 function renderBars(container, rows, q) {

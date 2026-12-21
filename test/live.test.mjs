@@ -563,3 +563,16 @@ describe("Garimpo sem o CDI simulado", () => {
     assert.equal(withoutCdi({ ...p, cdi: 0 }).equity, 3110);
   });
 });
+
+describe("sinal da Maré depois da venda manual", () => {
+  test("o sinal mare chega à tela com a espera do cruzamento", () => {
+    const ov = normalizeOverview({
+      signals: [{ signal_id: "mare-btcbrl-m-cmd-1", kind: "mare", occurred_at: "2026-12-21T20:30:00Z", symbol: "BTCBRL",
+        data: { action: "manual_sell", position: "cash", await_cross: true, price: "480000" } }],
+    });
+    const mare = ov.signals.find((s) => s.kind === "mare");
+    assert.equal(mare?.symbol, "BTCBRL");
+    assert.equal(mare.data.await_cross, true);
+    assert.equal(mare.data.action, "manual_sell");
+  });
+});

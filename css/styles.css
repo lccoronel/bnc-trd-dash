@@ -273,3 +273,5 @@ table.tx { min-width: 860px; }
 .tx .chip-side { font-size: 0.7rem; padding: 2px 8px; }
 .tx tr.tx-open td { background: color-mix(in srgb, var(--accent) 5%, transparent); }
 #mare-transacoes, #garimpo-transacoes { margin-top: 4px; }
+.pair-block-title .chip.right { font-family: inherit; font-size: 0.68rem; padding: 2px 8px; }
+.pair-block > .button-small { margin-top: 6px; }

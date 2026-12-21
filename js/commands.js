@@ -1,6 +1,6 @@
 /**
- * Pedidos do painel para o bot. Hoje só um: vender agora uma fatia aberta do
- * Garimpo. O painel deixa o pedido na API; o bot pergunta à API a cada 15 s,
+ * Pedidos do painel para o bot: vender agora uma fatia aberta do Garimpo
+ * (garimpo_sell) ou a posição aberta da Maré num par (mare_sell). O painel deixa o pedido na API; o bot pergunta à API a cada 15 s,
  * pega o pedido, vende no preço daquele momento e responde.
  *
  *   POST /api/v1/commands        (chave do painel; Idempotency-Key = id do pedido)
@@ -13,6 +13,7 @@
 export const COMMAND_KEY_STORAGE = "bnc-trd-dash.commandKey";
 export const COMMANDS_PATH = "/api/v1/commands";
 export const GARIMPO_SELL = "garimpo_sell";
+export const MARE_SELL = "mare_sell";
 /** Taxa por lado que o bot usa no Garimpo (0,1%). */
 export const GARIMPO_FEE_RATE = 0.001;
 /** No ao vivo, o dono digita esta palavra para confirmar. */
@@ -47,6 +48,24 @@ export function estimateManualSale(slice, price, feeRate = GARIMPO_FEE_RATE) {
   return { price: px, gross, fee, value, pnl, pnlPct: pnl != null && cost ? (pnl / cost) * 100 : null };
 }
 
+/**
+ * Quanto a venda da posição da Maré daria a `price`, com a mesma conta do bot:
+ * valor bruto da venda e resultado com a taxa estimada de ida e volta (0,1% na
+ * compra e 0,1% na venda).
+ */
+export function estimateMareSale(pos, price, feeRate = GARIMPO_FEE_RATE) {
+  const qty = Number(pos?.quantity);
+  const entry = Number(pos?.entryPrice);
+  const px = Number(price);
+  if (!Number.isFinite(qty) || qty <= 0 || !Number.isFinite(px) || px <= 0) return null;
+  const value = qty * px;
+  const hasEntry = Number.isFinite(entry) && entry > 0;
+  const fee = feeRate * qty * (px + (hasEntry ? entry : 0));
+  const pnl = hasEntry ? (px - entry) * qty - fee : null;
+  const cost = hasEntry ? entry * qty : null;
+  return { price: px, value, fee, pnl, pnlPct: pnl != null && cost ? (pnl / cost) * 100 : null };
+}
+
 /** Folga do Garimpo: 10% abaixo da fatia mais barata e da venda manual. */
 export const GAP = 0.1;
 
@@ -72,7 +91,8 @@ export function rebuyAfterSale(pocket, sliceId, salePrice = pocket?.price) {
   return { below, reference, wouldBuy: price != null && price <= below };
 }
 
-export function sellRequestBody({ mode, symbol, sliceId }) {
+export function sellRequestBody({ kind = GARIMPO_SELL, mode, symbol, sliceId }) {
+  if (kind === MARE_SELL) return { kind: MARE_SELL, mode, symbol, confirm: true };
   return { kind: GARIMPO_SELL, mode, symbol, slice_id: sliceId, confirm: true };
 }
 
@@ -96,6 +116,7 @@ export function normalizeCommand(raw) {
   const n = (v) => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
   return {
     id: String(c.id ?? ""),
+    kind: String(c.kind ?? ""),
     symbol: String(c.symbol ?? ""),
     sliceId: String(c.slice_id ?? ""),
     mode: String(c.mode ?? ""),
@@ -116,7 +137,7 @@ export function normalizeCommand(raw) {
 
 function httpMessage(status, body) {
   if (status === 401) return "A chave do painel não confere. Confira a chave e tente de novo.";
-  if (status === 409) return "Já existe um pedido de venda esperando o bot para esta fatia.";
+  if (status === 409) return "Já existe um pedido de venda esperando o bot para isto.";
   if (status === 503) return "A API ainda não aceita pedidos do painel (falta a chave COMMAND_TOKEN na Vercel).";
   if (status === 404) return "A API publicada ainda não tem os pedidos do painel.";
   const fromApi = body && typeof body.error === "string" ? body.error : "";
@@ -144,13 +165,13 @@ async function call(fetchImpl, url, init) {
  * Deixa o pedido na API. Devolve o pedido como a API guardou. Repetir com o
  * mesmo `id` devolve o mesmo pedido, sem criar outro.
  */
-export async function postSellCommand(baseUrl, key, { id, mode, symbol, sliceId }, { fetchImpl = fetch, signal } = {}) {
+export async function postSellCommand(baseUrl, key, { id, kind, mode, symbol, sliceId }, { fetchImpl = fetch, signal } = {}) {
   const token = String(key || "").trim();
   if (!token) throw new CommandError("Falta a chave do painel.");
   const { resp, body } = await call(fetchImpl, commandsUrl(baseUrl), {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", "Idempotency-Key": id },
-    body: JSON.stringify(sellRequestBody({ mode, symbol, sliceId })),
+    body: JSON.stringify(sellRequestBody({ kind, mode, symbol, sliceId })),
     signal,
   });
   if (!resp.ok) throw new CommandError(httpMessage(resp.status, body), resp.status);
@@ -211,7 +232,7 @@ export function commandStatusText(command) {
     case "running":
       return "O bot pegou o pedido e está vendendo.";
     case "done":
-      return "Fatia vendida.";
+      return command.kind === MARE_SELL ? "Posição vendida." : "Fatia vendida.";
     case "failed":
       return command.result?.detail ? `O bot não vendeu: ${command.result.detail}.` : "O bot não vendeu.";
     case "expired":

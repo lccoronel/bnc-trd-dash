@@ -82,6 +82,7 @@ const CLOSE_REASONS = {
   signal: "Sinal da estratégia",
   stop: "Stop",
   take_profit: "Alvo (take profit)",
+  manual: "Venda manual (painel)",
   flatten: "Zeragem",
   exchange: "Sumiu na corretora",
 };
