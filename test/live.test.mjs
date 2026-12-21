@@ -502,6 +502,8 @@ describe("resumo do topo com Maré e Garimpo", () => {
     assert.equal(s.trades.winPct, 75);
     assert.deepEqual(s.open, { count: 4, mare: 1, garimpo: 3, pnl: -27, priced: 3 });
     assert.equal(s.last.toISOString(), "2026-12-21T15:00:00.000Z");
+    assert.equal(s.lastMare.toISOString(), "2026-12-20T10:00:00.000Z");
+    assert.equal(s.lastGarimpo.toISOString(), "2026-12-21T15:00:00.000Z");
   });
 
   test("resultado do mês corrente soma só os dias deste mês (Brasília)", () => {

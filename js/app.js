@@ -646,7 +646,7 @@ function renderKpis() {
     kpi("i-clock", "Hoje", money(d.net), tone(d.net), el("span", { class: "kpi-split" }, [moduleChip("Maré", d.mare, money), moduleChip("Garimpo", d.garimpo, money)]), null, "", "Trades da Maré fechados hoje e fatias do Garimpo vendidas hoje (horário de Brasília)."),
     kpi("i-check", "Trades fechados", [formatCount(tr.count), winChip(tr.winPct)], "with-chip", el("span", { class: "kpi-split" }, [countChip("Maré", tr.mare), countChip("Garimpo", tr.garimpo)]), tr.winPct, "", "No Garimpo, cada fatia vendida conta como um trade fechado. O acerto conta os trades e as vendas que fecharam no lucro."),
     kpi("i-entry", "Posições abertas", [formatCount(op.count), openChip], "with-chip", el("span", { class: "kpi-split" }, [countChip("Maré", op.mare, "posição aberta", "posições abertas"), countChip("Garimpo", op.garimpo, "fatia aberta", "fatias abertas")]), null, "", "No Garimpo, cada fatia comprada conta como uma posição. O resultado aberto usa o preço de hoje."),
-    kpi("i-pulse", "Última ordem ou trade", sum.last ? formatAgo(sum.last) : "—", "", sum.last ? formatWhen(sum.last) : "Nada gravado ainda", null, "", "A mais recente entre a Maré e as compras e vendas do Garimpo."),
+    kpi("i-pulse", "Última ordem ou trade", sum.last ? formatAgo(sum.last) : "—", "", el("span", { class: "kpi-split" }, [whenChip("Maré", sum.lastMare), whenChip("Garimpo", sum.lastGarimpo)]), null, "", "O número grande é a mais recente das duas. Maré: última ordem ou trade. Garimpo: última compra ou venda de fatia."),
   );
 }
 
@@ -660,6 +660,11 @@ function moduleChip(name, value, money) {
 /** Quantidade de trades de um módulo, em etiqueta neutra ("M 9"). */
 function countChip(name, count, one = "trade fechado", many = "trades fechados") {
   return el("span", { class: "chip", title: `${name}: ${formatCount(count)} ${count === 1 ? one : many}` }, el("span", { class: "chip-text" }, [el("span", { class: "chip-initial" }, name[0]), ` ${formatCount(count)}`]));
+}
+
+/** Última atividade de um módulo, em etiqueta neutra ("M há 2 h"). */
+function whenChip(name, at) {
+  return el("span", { class: "chip", title: at ? `${name}: ${formatWhen(at)}` : `${name}: nada gravado ainda` }, el("span", { class: "chip-text" }, [el("span", { class: "chip-initial" }, name[0]), ` ${at ? formatAgo(at) : "—"}`]));
 }
 
 /** Acerto ao lado do número: verde de 50% para cima, vermelho abaixo. */

@@ -707,8 +707,14 @@ export function topSummary({ mare = {}, pockets = [], garimpoTrades: gTrades = [
     winPct = ((m.winning + sells.filter((t) => (t.pnl || 0) > 0).length) / closed) * 100;
   }
 
-  const times = [mare.lastEventAt, ...(gTrades || []).map((t) => t.at)].filter((d) => d instanceof Date && !Number.isNaN(d.getTime()));
-  const last = times.length ? new Date(Math.max(...times.map((d) => d.getTime()))) : null;
+  const valid = (d) => d instanceof Date && !Number.isNaN(d.getTime());
+  const newest = (list) => {
+    const ok = list.filter(valid);
+    return ok.length ? new Date(Math.max(...ok.map((d) => d.getTime()))) : null;
+  };
+  const lastMare = newest([mare.lastEventAt]);
+  const lastGarimpo = newest((gTrades || []).map((t) => t.at));
+  const last = newest([lastMare, lastGarimpo]);
 
   return {
     hasGarimpo: has,
@@ -726,5 +732,7 @@ export function topSummary({ mare = {}, pockets = [], garimpoTrades: gTrades = [
     trades: { count: closed, mare: m.closed, garimpo: g.closed, winPct },
     open: { count: m.open + g.open, mare: m.open, garimpo: g.open, pnl: m.openPnl + g.openPnl, priced: m.priced + g.priced },
     last,
+    lastMare,
+    lastGarimpo,
   };
 }
