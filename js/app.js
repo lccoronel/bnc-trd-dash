@@ -720,9 +720,12 @@ function pairCard(pair) {
   const head = el("div", { class: "pair-head" }, [
     coinBadge(pair.symbol),
     el("span", { class: "pair-name", title: [formatMarket(pair.market), pair.strategy].filter(Boolean).join(" · ") || null }, [el("strong", {}, pair.symbol)]),
-    el("span", { class: "pair-price" }, [
+    // Variação desde o fechamento do último candle diário (21h de Brasília), em etiqueta à esquerda do preço.
+    el("span", { class: "pair-price pair-price-row" }, [
+      change != null
+        ? el("span", { class: `chip chip-day ${change > 0 ? "chip-up" : change < 0 ? "chip-down" : ""}`, title: "Variação desde o fechamento do último candle diário (21h, horário de Brasília)" }, formatSignedPercent(change))
+        : daily ? null : el("span", { class: "faint" }, "buscando preço"),
       el("strong", {}, price != null ? formatQuotePrice(price) : "—"),
-      el("span", { class: tone(change) }, change != null ? `${formatSignedPercent(change)} no dia` : daily ? "" : "buscando preço"),
     ]),
   ]);
 

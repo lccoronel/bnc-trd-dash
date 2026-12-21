@@ -163,6 +163,8 @@ h3 { margin: 0; font-size: 0.92rem; font-weight: 700; color: var(--muted); }
 .pair-price { margin-left: auto; text-align: right; display: grid; line-height: 1.2; }
 .pair-price strong { font-family: var(--mono); font-size: 1.05rem; font-weight: 500; }
 .pair-price span { font-size: 0.78rem; font-family: var(--mono); }
+.pair-price-row { display: flex; align-items: center; gap: 8px; }
+.pair-price-row .chip-day { font-family: var(--sans); font-size: 0.68rem; padding: 2px 7px; }
 .pair-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .pair-block { background: var(--bg-inset); border: 1px solid var(--line); border-radius: 12px; padding: 10px 11px; display: grid; gap: 6px; font-size: 0.88rem; }
 .pair-block-title { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 0.78rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
