@@ -23,6 +23,7 @@ import {
   signalsFor,
   staleness,
   topSummary,
+  withoutCdi,
   unrealized,
 } from "../js/live.js";
 import { sampleCandles, sampleLive } from "../js/sample-live.js";
@@ -537,5 +538,18 @@ describe("resumo do topo com Maré e Garimpo", () => {
     assert.equal(s.hasGarimpo, false);
     assert.equal(s.closed.net, 12);
     assert.equal(s.trades.winPct.toFixed(1), "66.7");
+  });
+});
+
+describe("Garimpo sem o CDI simulado", () => {
+  test("tira o CDI do caixa, do total e do resultado", () => {
+    const p = { symbol: "BTCBRL", capital: 3000, cash: 2010, equity: 3110, result: 110, resultPct: 110 / 30, cdi: 10, realized: 0, slices: [] };
+    const out = withoutCdi(p);
+    assert.equal(out.cash, 2000);
+    assert.equal(out.equity, 3100);
+    assert.equal(out.result, 100);
+    assert.equal(out.cdi, 0);
+    assert.equal(out.resultPct.toFixed(4), (100 / 30).toFixed(4));
+    assert.equal(withoutCdi({ ...p, cdi: 0 }).equity, 3110);
   });
 });

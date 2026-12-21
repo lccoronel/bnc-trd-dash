@@ -583,6 +583,24 @@ export function garimpoPockets(signals, prices = {}, now = new Date()) {
     .sort((a, b) => a.symbol.localeCompare(b.symbol));
 }
 
+/**
+ * Bolso sem o CDI simulado: tira do caixa, do total e do resultado o que o
+ * CDI creditou. Usado enquanto o CDI do Garimpo for só simulado.
+ */
+export function withoutCdi(p) {
+  if (!p || !p.cdi) return p;
+  const cash = p.cash - p.cdi;
+  const equity = p.equity - p.cdi;
+  return {
+    ...p,
+    cash,
+    equity,
+    result: equity - p.capital,
+    resultPct: p.capital ? ((equity - p.capital) / p.capital) * 100 : null,
+    cdi: 0,
+  };
+}
+
 /** Soma dos bolsos. Moedas de cotação diferentes não se somam: devolve uma soma por moeda. */
 export function garimpoTotals(pockets) {
   const byQuote = new Map();

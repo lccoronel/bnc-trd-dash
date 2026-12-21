@@ -30,6 +30,7 @@ import {
   garimpoPockets,
   garimpoTotals,
   topSummary,
+  withoutCdi,
   garimpoTrades,
   mergeTimeline,
   newestTime,
@@ -602,7 +603,7 @@ function renderKpis() {
       priced += 1;
     }
   }
-  const pockets = state.legacy ? [] : garimpoPockets(ov.signals, garimpoPrices());
+  const pockets = state.legacy ? [] : shownPockets(ov.signals);
   const hasMarePairs = pairList().some((p) => quoteOf(p.symbol));
   const q = hasMarePairs || !pockets.length ? mainQuote() : quoteOf(pockets[0].symbol) || "BRL";
   const sum = topSummary({
@@ -687,6 +688,12 @@ function cdiIsReal(d) {
 }
 // O Garimpo não manda essa marca; enquanto for simulado, o CDI dele fica escondido.
 const GARIMPO_CDI_REAL = false;
+
+/** Bolsos do Garimpo como o painel mostra: sem o CDI enquanto ele for só simulado. */
+function shownPockets(signals) {
+  const pockets = garimpoPockets(signals, garimpoPrices());
+  return GARIMPO_CDI_REAL ? pockets : pockets.map(withoutCdi);
+}
 
 const MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
 
@@ -809,7 +816,7 @@ function garimpoPrices() {
 function renderGarimpo() {
   const ov = state.overview;
   if (!ov) return;
-  const pockets = garimpoPockets(ov.signals, garimpoPrices());
+  const pockets = shownPockets(ov.signals);
   if (!pockets.length) {
     els.garimpoResumo.replaceChildren();
     els.garimpoBolsos.replaceChildren(el("p", { class: "waiting" }, state.legacy ? "Este modo da API não mostra o Garimpo." : "O bot ainda não mandou o Garimpo. Os bolsos aparecem depois da primeira vela diária com o módulo ligado."));
@@ -1392,6 +1399,8 @@ function renderBars(container, rows, q) {
 
 function renderTimeline() {
   const items = state.timeline.filter((i) => {
+    // CDI simulado fica fora da linha do tempo; só aparece se for rendimento de verdade.
+    if (i.kind === "cdi" && !cdiIsReal(i.signal?.data)) return false;
     if (!state.tlFilter) return true;
     if (state.tlFilter === "signal") return Boolean(i.signal);
     return i.kind === state.tlFilter;
