@@ -453,6 +453,19 @@ describe("Garimpo", () => {
     assert.equal(garimpoPockets([withRef.signal || withRef], {}, T0)[0].manualSellPrice, 8160);
   });
 
+  test("compra manual entra no dia em que foi feita e a fatia fica marcada", () => {
+    const buy = { side: "buy", slice_id: "2026-12-23-2", price: "266482", quantity: "0.0014995", value_quote: "400", fee_quote: "0.4", manual: true, executed_at: "2026-12-23T23:30:00Z" };
+    const slice = { id: "2026-12-23-2", opened_at: "2026-12-23T23:30:00Z", day: "2026-12-23", price: "266482", quantity: "0.0014995", cost_quote: "400", target_price: "532964", manual: true };
+    const items = [
+      { kind: "garimpo", id: "gar-btcbrl-m-cmd-2", occurred_at: "2026-12-23T23:30:00Z", symbol: "BTCBRL", mode: "dry_run", data: { ...book, candle_open: "2026-12-22T00:00:00Z", note: "compra manual pelo painel", slices: [slice], trades: [buy] } },
+    ].map(normalizeTimelineItem);
+    const [b] = garimpoTrades(items);
+    assert.equal(b.manual, true);
+    assert.equal(b.day, "2026-12-23");
+    const [pocket] = garimpoPockets(items.map((i) => i.signal || i), {}, T0);
+    assert.equal(pocket.slices[0].manual, true);
+  });
+
   test("exemplo: BTC e ETH no caixa comum, SOL sem Garimpo, histórico fora da linha do tempo padrão", async () => {
     const sample = sampleLive(T0);
     const ov = normalizeOverview(sample.overview);
