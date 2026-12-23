@@ -1,7 +1,8 @@
 /**
  * Pedidos do painel para o bot: vender agora uma fatia aberta do Garimpo
- * (garimpo_sell) ou a posição aberta da Maré num par (mare_sell). O painel deixa o pedido na API; o bot pergunta à API a cada 15 s,
- * pega o pedido, vende no preço daquele momento e responde.
+ * (garimpo_sell), comprar agora uma fatia nova do Garimpo (garimpo_buy) ou
+ * vender a posição aberta da Maré num par (mare_sell). O painel deixa o pedido na API; o bot pergunta à API a cada 15 s,
+ * pega o pedido, compra ou vende no preço daquele momento e responde.
  *
  *   POST /api/v1/commands        (chave do painel; Idempotency-Key = id do pedido)
  *   GET  /api/v1/commands/{id}   (chave do painel)
@@ -13,6 +14,7 @@
 export const COMMAND_KEY_STORAGE = "bnc-trd-dash.commandKey";
 export const COMMANDS_PATH = "/api/v1/commands";
 export const GARIMPO_SELL = "garimpo_sell";
+export const GARIMPO_BUY = "garimpo_buy";
 export const MARE_SELL = "mare_sell";
 export const ORDER_SIZE = "order_size";
 /** Menor valor de compra que a API aceita (o mínimo da Binance nos pares em reais). */
@@ -94,8 +96,50 @@ export function rebuyAfterSale(pocket, sliceId, salePrice = pocket?.price) {
   return { below, reference, wouldBuy: price != null && price <= below };
 }
 
+/**
+ * Quanto a compra manual de uma fatia de `value` daria a `price`, com a mesma
+ * conta do bot: 0,1% de taxa sai do valor, o resto vira moeda, e a fatia vende
+ * no alvo de +`targetPct`%.
+ */
+export function estimateManualBuy(value, price, { feeRate = GARIMPO_FEE_RATE, targetPct = 100 } = {}) {
+  const v = Number(value);
+  const px = Number(price);
+  if (!Number.isFinite(v) || v <= 0 || !Number.isFinite(px) || px <= 0) return null;
+  const fee = v * feeRate;
+  return { price: px, value: v, fee, quantity: (v - fee) / px, target: px * (1 + targetPct / 100) };
+}
+
+/**
+ * O que o dono precisa saber antes de comprar na mão: se pode (fatias cheias,
+ * caixa sem dinheiro) e os avisos (preço acima de uma fatia aberta, freio de
+ * notícias, trava da venda manual que a compra libera).
+ */
+export function manualBuyCheck(pocket, { price = pocket?.price, value = pocket?.sliceQuote, cash = null } = {}) {
+  const warnings = [];
+  if (!pocket) return { ok: false, reason: "Não achei o bolso deste par.", warnings };
+  const open = (pocket.slices || []).length;
+  const max = pocket.maxSlices ?? 3;
+  if (open >= max) return { ok: false, reason: `Já tem ${open} de ${max} fatias abertas: o Garimpo não compra mais neste par.`, warnings };
+  const px = Number(price);
+  if (!Number.isFinite(px) || px <= 0) return { ok: false, reason: "Ainda não tenho o preço de agora deste par.", warnings };
+  const v = Number(value);
+  if (cash != null && Number.isFinite(v) && v > 0 && Number(cash) + 1e-9 < v) {
+    return { ok: false, reason: "O caixa comum não tem dinheiro para esta fatia.", warnings };
+  }
+  const prices = (pocket.slices || []).map((s) => Number(s.price)).filter((p) => Number.isFinite(p) && p > 0);
+  if (prices.length) {
+    const cheapest = Math.min(...prices);
+    if (px > cheapest) warnings.push({ kind: "above", price: cheapest, pct: ((px - cheapest) / cheapest) * 100 });
+  }
+  if (pocket.brakeWouldBlock) warnings.push({ kind: "brake" });
+  const sold = Number(pocket.manualSellPrice);
+  if (Number.isFinite(sold) && sold > 0) warnings.push({ kind: "lock", price: sold, pct: ((px - sold) / sold) * 100 });
+  return { ok: true, reason: "", warnings };
+}
+
 export function sellRequestBody({ kind = GARIMPO_SELL, mode, symbol, sliceId }) {
   if (kind === MARE_SELL) return { kind: MARE_SELL, mode, symbol, confirm: true };
+  if (kind === GARIMPO_BUY) return { kind: GARIMPO_BUY, mode, symbol, confirm: true };
   return { kind: GARIMPO_SELL, mode, symbol, slice_id: sliceId, confirm: true };
 }
 
@@ -270,13 +314,17 @@ export function commandStatusText(command) {
     case "pending":
       return "Pedido na API. O bot pergunta a cada 15 segundos.";
     case "running":
+      if (command.kind === GARIMPO_BUY) return "O bot pegou o pedido e está comprando.";
       return command.kind === ORDER_SIZE ? "O bot pegou o pedido e está trocando o valor." : "O bot pegou o pedido e está vendendo.";
     case "done":
+      if (command.kind === GARIMPO_BUY) return "Fatia comprada.";
       return command.kind === ORDER_SIZE ? "Valor trocado." : command.kind === MARE_SELL ? "Posição vendida." : "Fatia vendida.";
     case "failed":
       if (command.kind === ORDER_SIZE) return command.result?.detail ? `O bot não trocou o valor: ${command.result.detail}.` : "O bot não trocou o valor.";
+      if (command.kind === GARIMPO_BUY) return command.result?.detail ? `O bot não comprou: ${command.result.detail}.` : "O bot não comprou.";
       return command.result?.detail ? `O bot não vendeu: ${command.result.detail}.` : "O bot não vendeu.";
     case "expired":
+      if (command.kind === GARIMPO_BUY) return "O bot não pegou o pedido em 10 minutos, então nada foi comprado. Confira se o bot está no ar.";
       return command.kind === ORDER_SIZE
         ? "O bot não pegou o pedido em 10 minutos, então o valor não mudou. Confira se o bot está no ar."
         : "O bot não pegou o pedido em 10 minutos, então nada foi vendido. Confira se o bot está no ar.";

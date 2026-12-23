@@ -43,15 +43,18 @@ import {
 import { sampleCandles, sampleLive } from "./sample-live.js";
 import {
   LIVE_CONFIRM_WORD,
+  GARIMPO_BUY,
   MARE_SELL,
   MIN_ORDER_QUOTE,
   checkOrderSize,
   commandStatusText,
+  estimateManualBuy,
   estimateManualSale,
   estimateMareSale,
   needsConfirmWord,
   newCommandId,
   postOrderSizeCommand,
+  manualBuyCheck,
   postSellCommand,
   readCommandKey,
   rebuyAfterSale,
@@ -185,6 +188,8 @@ function boot() {
   });
   els.maisLinha.addEventListener("click", loadOlder);
   els.garimpoBolsos.addEventListener("click", (event) => {
+    const buy = event.target.closest("button[data-buy-symbol]");
+    if (buy) return openBuy(buy.dataset.buySymbol);
     const button = event.target.closest("button[data-sell-slice]");
     if (button) openSale(button.dataset.sellSymbol, button.dataset.sellSlice);
   });
@@ -927,7 +932,7 @@ function pocketCard(p) {
 
   const blocks = p.slices.map((s) =>
     el("div", { class: "pair-block" }, [
-      el("div", { class: "pair-block-title" }, [svg("i-entry"), `Fatia de ${s.day ? formatDay(s.day) : "—"}`, el("span", { class: `right ${tone(s.gain)}` }, s.gain != null ? `${formatMoney(s.gain, q, { signed: true })} (${formatSignedPercent(s.gainPct)})` : "")]),
+      el("div", { class: "pair-block-title" }, [svg("i-entry"), `Fatia de ${s.day ? formatDay(s.day) : "—"}`, s.manual ? el("span", { class: "chip chip-side chip-flat", title: "Comprada por você no painel, fora da regra de queda. Vende no alvo como as outras." }, "manual") : null, el("span", { class: `right ${tone(s.gain)}` }, s.gain != null ? `${formatMoney(s.gain, q, { signed: true })} (${formatSignedPercent(s.gainPct)})` : "")]),
       factList([
         ["Comprou a", formatQuotePrice(s.price)],
         ["Vende a", formatQuotePrice(s.target)],
@@ -942,6 +947,15 @@ function pocketCard(p) {
   );
   if (!p.slices.length) {
     blocks.push(el("div", { class: "pair-block" }, [el("div", { class: "pair-block-title" }, [svg("i-shield"), "Sem fatia aberta"]), el("span", { class: "faint" }, `Esperando o preço cair ${p.triggerDropPct ?? 40}% da máxima de ${p.highWindowDays ?? 90} dias.`)]));
+  }
+  if (canBuyManually(p)) {
+    blocks.push(
+      el("div", { class: "pair-block" }, [
+        el("div", { class: "pair-block-title" }, [svg("i-entry"), "Compra manual"]),
+        el("span", { class: "faint" }, `Compra agora uma fatia${p.sliceQuote != null ? ` de ${formatMoney(p.sliceQuote, q)}` : ""} no preço do momento, sem esperar a queda de ${p.triggerDropPct ?? 40}%.`),
+        el("button", { type: "button", class: "button button-ghost button-small", "data-buy-symbol": p.symbol, title: "Pede ao bot para comprar uma fatia agora, no preço do momento" }, "Comprar agora"),
+      ]),
+    );
   }
   blocks.push(
     el("div", { class: "pair-block" }, [
@@ -1039,7 +1053,7 @@ function garimpoRows(trades, pockets) {
       pnl: sell ? t.pnl : open?.gain ?? null,
       pct: sell ? (cost ? (t.pnl / cost) * 100 : null) : open?.gainPct ?? null,
       detail: [
-        sell && t.manual ? "venda manual" : sell ? "alvo de +100%" : "",
+        sell && t.manual ? "venda manual" : sell ? "alvo de +100%" : t.manual ? "compra manual" : "",
         sell && t.heldDays != null ? `fatia ficou ${formatCount(t.heldDays)} dias` : "",
         t.fee != null ? `taxa ${formatMoney(t.fee, quoteOf(t.symbol))}` : "",
       ].filter(Boolean).join(" · "),
@@ -1250,6 +1264,59 @@ function openSale(symbol, sliceId) {
   els.venda.showModal();
 }
 
+/** A compra manual só existe no simulado, com fatia livre e o bot novo. */
+function canBuyManually(pocket) {
+  if (!pocket || state.legacy) return false;
+  if (saleMode(pocket) !== "dry_run") return false;
+  return (pocket.slices || []).length < (pocket.maxSlices ?? 3);
+}
+
+/** Compra manual de uma fatia do Garimpo: o mesmo diálogo da venda. */
+function openBuy(symbol) {
+  const pocket = state.pockets.find((p) => p.symbol === symbol);
+  if (!canBuyManually(pocket)) return;
+  const mode = saleMode(pocket);
+  if (state.sale?.kind !== GARIMPO_BUY || state.sale?.symbol !== symbol || state.sale?.done) {
+    // Um id por par enquanto o diálogo não termina: apertar de novo não cria outro pedido.
+    state.sale = { id: newCommandId(), kind: GARIMPO_BUY, symbol, sliceId: "", mode, sent: false, done: false, controller: null };
+  }
+  const q = quoteOf(symbol);
+  const caixa = currentCaixa();
+  const value = pocket.sliceQuote ?? caixa?.garimpoSlice ?? null;
+  const est = estimateManualBuy(value, pocket.price, { targetPct: pocket.targetPct ?? 100 });
+  const check = manualBuyCheck(pocket, { value, cash: caixa?.cash ?? null });
+  const open = pocket.slices.length;
+  els.vendaTitulo.textContent = `Comprar agora uma fatia · ${symbol}`;
+  els.vendaResumo.replaceChildren(
+    factList([
+      ["Modo", formatMode(mode)],
+      ["Preço agora", est ? formatQuotePrice(est.price) : "—"],
+      ["Valor da fatia", value != null ? formatMoney(value, q) : "—"],
+      ["Taxa (0,1%)", est ? formatMoney(est.fee, q) : "—"],
+      ["Vende a (+" + (pocket.targetPct ?? 100) + "%)", est ? formatQuotePrice(est.target) : "—"],
+      ["Caixa comum depois", caixa && value != null ? formatMoney(caixa.cash - value, q) : "—"],
+      ["Fatias depois", `${open + 1} de ${pocket.maxSlices ?? 3}`],
+    ]),
+    el("p", { class: "hint" }, "É uma estimativa com o preço desta tela. O bot compra no preço do momento em que pegar o pedido (até 15 segundos depois). Simulado: nenhuma ordem vai para a Binance."),
+  );
+  const notes = check.warnings.map((w) => {
+    if (w.kind === "above") return `O preço está ${plainPercent(w.pct)} acima da sua fatia aberta mais barata (${formatQuotePrice(w.price)}).`;
+    if (w.kind === "brake") return "O freio de notícias seguraria uma compra automática agora. A compra manual não é segurada.";
+    return `Você vendeu a ${formatQuotePrice(w.price)}; comprar agora fica ${w.pct >= 0 ? `${plainPercent(w.pct)} acima` : `${plainPercent(w.pct)} abaixo`} dessa venda, e a trava de 10% sai.`;
+  });
+  els.vendaRegra.className = check.warnings.length ? "hint warn-text" : "hint";
+  els.vendaRegra.textContent = notes.length ? notes.join(" ") : "A fatia conta no limite de 3 e vende no alvo como as outras.";
+  els.vendaPalavraCampo.hidden = true;
+  els.vendaPalavra.value = "";
+  els.vendaConfirmar.textContent = "Comprar fatia (simulado)";
+  els.vendaConfirmar.disabled = state.example || !check.ok;
+  els.vendaFechar.textContent = "Cancelar";
+  setSaleError(state.example ? "Estes são dados de exemplo: a compra só funciona com a API de verdade." : check.ok ? "" : check.reason);
+  els.vendaEstado.textContent = state.sale.sent ? "Este pedido já foi enviado. Confirmar de novo só pergunta pelo mesmo pedido." : "";
+  renderSaleKey();
+  els.venda.showModal();
+}
+
 /** Venda manual da posição da Maré num par: o mesmo diálogo da fatia do Garimpo. */
 function openMareSale(symbol) {
   const pair = pairList().find((p) => p.symbol === symbol);
@@ -1355,7 +1422,9 @@ function finishSale(sale, command) {
   els.vendaFechar.textContent = "Fechar";
   const r = command.result;
   const q = quoteOf(sale.symbol);
-  if (command.status === "done" && r && sale.kind === MARE_SELL) {
+  if (command.status === "done" && r && sale.kind === GARIMPO_BUY) {
+    els.vendaEstado.textContent = `Fatia comprada a ${formatQuotePrice(r.price)}, no valor de ${formatMoney(r.value, q)}. Ela vende no alvo de +100% como as outras.`;
+  } else if (command.status === "done" && r && sale.kind === MARE_SELL) {
     els.vendaEstado.textContent = `Posição vendida a ${formatQuotePrice(r.price)}, no valor de ${formatMoney(r.value, q)}, com resultado de ${formatMoney(r.pnl, q, { signed: true })}. A Maré agora espera um fechamento abaixo da faixa antes de comprar ${sale.symbol} de novo.`;
   } else if (command.status === "done" && r) {
     els.vendaEstado.textContent = `Fatia vendida a ${formatQuotePrice(r.price)}. Entraram ${formatMoney(r.value, q)} no caixa, com resultado de ${formatMoney(r.pnl, q, { signed: true })}.`;

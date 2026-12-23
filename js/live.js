@@ -520,6 +520,8 @@ export function garimpoPocket(signal, price = null, now = new Date()) {
       return {
         id: text(raw?.id),
         day: text(raw?.day),
+        // Fatia comprada pelo painel, fora da regra de queda.
+        manual: raw?.manual === true,
         openedAt,
         price: entry,
         quantity: qty,
@@ -696,8 +698,8 @@ export function garimpoTrades(items) {
       const sliceId = text(raw?.slice_id);
       const key = `${signal.symbol}|${sliceId}|${side}`;
       if (byKey.has(key)) continue;
-      // Venda manual pelo painel: o dia é o da venda, não o da última vela.
-      const manual = side === "sell" && raw?.manual === true;
+      // Compra ou venda manual pelo painel: o dia é o da operação, não o da última vela.
+      const manual = raw?.manual === true;
       const executedAt = parseTime(raw?.executed_at);
       byKey.set(key, {
         key,

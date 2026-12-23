@@ -5,8 +5,11 @@ import {
   COMMAND_KEY_STORAGE,
   CommandError,
   commandStatusText,
+  GARIMPO_BUY,
+  estimateManualBuy,
   estimateManualSale,
   estimateMareSale,
+  manualBuyCheck,
   needsConfirmWord,
   newCommandId,
   postSellCommand,
@@ -154,5 +157,48 @@ describe("valor de cada compra", () => {
     assert.equal(c.valueQuote, 250);
     assert.equal(commandStatusText({ kind: "order_size", status: "done" }), "Valor trocado.");
     assert.match(commandStatusText({ kind: "order_size", status: "expired" }), /valor não mudou/);
+  });
+});
+
+describe("compra manual do Garimpo", () => {
+  test("estimativa usa a conta do bot: 0,1% sai do valor e o alvo é +100%", () => {
+    const est = estimateManualBuy(400, 266482);
+    assert.ok(Math.abs(est.fee - 0.4) < 1e-9);
+    assert.ok(Math.abs(est.quantity - 399.6 / 266482) < 1e-12);
+    assert.equal(est.target, 532964);
+    assert.equal(estimateManualBuy(400, 0), null);
+    assert.equal(estimateManualBuy(null, 100), null);
+  });
+
+  test("recusa com fatias cheias ou sem caixa; avisa preço acima, freio e trava", () => {
+    const base = { price: 266482, maxSlices: 3, sliceQuote: 400, slices: [] };
+    assert.deepEqual(manualBuyCheck(base, { cash: 2030.39 }), { ok: true, reason: "", warnings: [] });
+    const full = manualBuyCheck({ ...base, slices: [{ price: 1 }, { price: 2 }, { price: 3 }] }, { cash: 2000 });
+    assert.equal(full.ok, false);
+    assert.match(full.reason, /3 de 3/);
+    const broke = manualBuyCheck(base, { cash: 300 });
+    assert.equal(broke.ok, false);
+    assert.match(broke.reason, /caixa comum/);
+    const warn = manualBuyCheck({ ...base, slices: [{ price: 250000 }], brakeWouldBlock: true, manualSellPrice: 268824.29 }, { cash: 2000 });
+    assert.equal(warn.ok, true);
+    assert.deepEqual(warn.warnings.map((w) => w.kind), ["above", "brake", "lock"]);
+    assert.ok(Math.abs(warn.warnings[0].pct - 6.5928) < 1e-3);
+    assert.ok(warn.warnings[2].pct < 0);
+    assert.equal(manualBuyCheck({ ...base, price: null }).ok, false);
+  });
+
+  test("o pedido de compra vai sem fatia", async () => {
+    const { impl, calls } = fakeFetch(() => ({ status: 201, body: { command: { id: "cmd-buy000001", kind: "garimpo_buy", symbol: "BTCBRL", slice_id: "compra", status: "pending" } } }));
+    const c = await postSellCommand("https://api.example", "k", { id: "cmd-buy000001", kind: GARIMPO_BUY, mode: "dry_run", symbol: "BTCBRL", sliceId: "x" }, { fetchImpl: impl });
+    assert.equal(c.kind, "garimpo_buy");
+    assert.deepEqual(JSON.parse(calls[0].init.body), { kind: "garimpo_buy", mode: "dry_run", symbol: "BTCBRL", confirm: true });
+    assert.equal(calls[0].init.headers["Idempotency-Key"], "cmd-buy000001");
+  });
+
+  test("frases do pedido de compra falam de compra", () => {
+    assert.equal(commandStatusText({ kind: GARIMPO_BUY, status: "running" }), "O bot pegou o pedido e está comprando.");
+    assert.equal(commandStatusText({ kind: GARIMPO_BUY, status: "done" }), "Fatia comprada.");
+    assert.match(commandStatusText({ kind: GARIMPO_BUY, status: "failed", result: { detail: "caixa sem dinheiro; nada foi comprado" } }), /não comprou: caixa sem dinheiro/);
+    assert.match(commandStatusText({ kind: GARIMPO_BUY, status: "expired" }), /nada foi comprado/);
   });
 });
