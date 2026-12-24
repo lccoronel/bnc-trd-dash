@@ -671,4 +671,14 @@ describe("avisos do Garimpo", () => {
     assert.equal(rows[2].delivered, "Guardado para a manhã");
     assert.equal(rows[2].aiView, "");
   });
+
+  test("o aviso da Maré perto da linha de compra tem o próprio rótulo", () => {
+    const [item] = [{ kind: "garimpo_aviso", id: "m1", occurred_at: "2026-12-24T15:00:00Z", symbol: "ETHBRL", mode: "dry_run",
+      data: { type: "mare_perto", level_pct: "5", price: "10900", reference_price: "11450", change_pct: "-4.8", ai_status: "desligada", delivered: "telegram",
+        text: "ETH está a 4,8% de entrar na compra da Maré\nPreço agora: R$ 10.900,00." } }].map(normalizeTimelineItem);
+    const [row] = avisoRows([item]);
+    assert.equal(row.typeLabel, "Maré perto");
+    assert.equal(row.title, "ETH está a 4,8% de entrar na compra da Maré");
+    assert.equal(row.change, -4.8);
+  });
 });

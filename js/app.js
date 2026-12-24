@@ -936,7 +936,7 @@ function renderGarimpo() {
 const AVISO_HEAD = ["Quando", "Par", "Tipo", "Aviso", "Visão da IA", "Entrega"];
 const AI_TONE = { comprar: "chip-up", vender: "chip-down", esperar: "chip-flat", segurar: "chip-flat" };
 
-/** Avisos do Garimpo, do mais novo para o mais antigo, com a visão da IA. */
+/** Avisos do Garimpo e da Maré, do mais novo para o mais antigo, com a visão da IA. */
 function avisoTable(rows) {
   const head = el("thead", {}, el("tr", {}, AVISO_HEAD.map((h) => el("th", { scope: "col" }, h))));
   const body = rows.map((r) => {
@@ -952,7 +952,7 @@ function avisoTable(rows) {
       el("td", { class: "faint" }, r.delivered),
     ]);
   });
-  if (!body.length) body.push(el("tr", {}, el("td", { colspan: String(AVISO_HEAD.length), class: "faint" }, "Nenhum aviso ainda. O bot avisa quando a moeda passa de um nível de queda desde a venda ou de alta da fatia.")));
+  if (!body.length) body.push(el("tr", {}, el("td", { colspan: String(AVISO_HEAD.length), class: "faint" }, "Nenhum aviso ainda. O bot avisa quando a moeda passa de um nível de queda desde a venda ou de alta da fatia, e quando chega perto da linha de compra da Maré.")));
   return el("div", { class: "table-wrap tx-wrap" }, el("table", { class: "trades tx" }, [head, el("tbody", {}, body)]));
 }
 
