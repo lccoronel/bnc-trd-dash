@@ -53,7 +53,7 @@
             <option value="">Modo do bot</option>
             <option value="dry_run">Simulado</option>
             <option value="testnet">Testnet</option>
-            <option value="live">Ao vivo</option>
+            <option value="live">Real (dinheiro de verdade)</option>
           </select>
         </label>
         <button type="button" class="icon-button" id="botao-atualizar" title="Atualizar agora">
@@ -207,7 +207,7 @@
     </main>
 
     <footer class="foot">
-      <p>Horários no horário de Brasília. Preços públicos da Binance, sem login. O painel só lê, com duas exceções: os botões Vender agora e Trocar valor deixam um pedido na API com a chave do painel, digitada por você.</p>
+      <p>Horários no horário de Brasília. Preços públicos da Binance, sem login. O painel só lê, com três exceções: os botões Vender agora, Trocar valor e Parar tudo deixam um pedido na API com a chave do painel, digitada por você. Ver o modo real pede a senha de leitura.</p>
       <p>Gráficos feitos com <a href="https://www.tradingview.com/" rel="noopener" target="_blank">TradingView Lightweight Charts™</a>, licença Apache 2.0.</p>
     </footer>
 
@@ -254,6 +254,43 @@
         <div class="row-actions">
           <button type="button" class="button" id="valor-confirmar">Trocar valor</button>
           <button type="button" class="button button-ghost" id="valor-fechar">Cancelar</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="travas" class="sheet" aria-labelledby="travas-titulo">
+      <form method="dialog" id="form-travas" class="stack">
+        <h2 id="travas-titulo">Parar todas as compras reais</h2>
+        <p id="travas-resumo" class="hint"></p>
+        <div id="travas-chave-campo" class="stack">
+          <label for="travas-chave">Chave do painel</label>
+          <p class="hint">É a chave <span class="path">COMMAND_TOKEN</span> da API, a mesma do botão Vender agora. Fica só neste navegador.</p>
+          <input id="travas-chave" type="password" autocomplete="off" spellcheck="false" />
+          <label class="inline-field"><input type="checkbox" id="travas-lembrar" checked /> Lembrar neste navegador</label>
+        </div>
+        <div class="stack">
+          <label for="travas-palavra" id="travas-palavra-rotulo">Digite PARAR para confirmar.</label>
+          <input id="travas-palavra" autocomplete="off" spellcheck="false" />
+        </div>
+        <p id="travas-estado" class="hint" role="status" aria-live="polite"></p>
+        <p id="travas-erro" class="form-error" hidden></p>
+        <div class="row-actions">
+          <button type="button" class="button" id="travas-confirmar">Parar tudo</button>
+          <button type="button" class="button button-ghost" id="travas-fechar">Cancelar</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="senha" class="sheet" aria-labelledby="senha-titulo">
+      <form method="dialog" id="form-senha" class="stack">
+        <h2 id="senha-titulo">Senha do modo real</h2>
+        <p class="hint">É a senha <span class="path">READ_TOKEN</span> da API. Ela só deixa ver o modo real; não compra nem vende. Fica só neste navegador.</p>
+        <label for="senha-campo">Senha de leitura</label>
+        <input id="senha-campo" type="password" autocomplete="off" spellcheck="false" />
+        <div class="row-actions">
+          <button type="button" class="button" id="senha-salvar">Ver o modo real</button>
+          <button type="button" class="button button-ghost" id="senha-esquecer">Esquecer a senha</button>
+          <button type="button" class="button button-ghost" id="senha-fechar">Cancelar</button>
         </div>
       </form>
     </dialog>

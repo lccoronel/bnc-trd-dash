@@ -26,6 +26,7 @@ import {
   assetOf,
   brakeState,
   caixaState,
+  travasState,
   fetchOverview,
   fetchTimeline,
   garimpoPockets,
@@ -44,6 +45,13 @@ import {
 } from "./live.js";
 import { sampleCandles, sampleLive } from "./sample-live.js";
 import {
+  HALT,
+  HALT_CONFIRM_WORD,
+  RESUME,
+  RESUME_CONFIRM_WORD,
+  postHaltCommand,
+  readReadKey,
+  writeReadKey,
   LIVE_CONFIRM_WORD,
   GARIMPO_BUY,
   MARE_SELL,
@@ -135,6 +143,23 @@ const els = {
   valorErro: $("#valor-erro"),
   valorConfirmar: $("#valor-confirmar"),
   valorFechar: $("#valor-fechar"),
+  travas: $("#travas"),
+  travasTitulo: $("#travas-titulo"),
+  travasResumo: $("#travas-resumo"),
+  travasChaveCampo: $("#travas-chave-campo"),
+  travasChave: $("#travas-chave"),
+  travasLembrar: $("#travas-lembrar"),
+  travasPalavra: $("#travas-palavra"),
+  travasPalavraRotulo: $("#travas-palavra-rotulo"),
+  travasEstado: $("#travas-estado"),
+  travasErro: $("#travas-erro"),
+  travasConfirmar: $("#travas-confirmar"),
+  travasFechar: $("#travas-fechar"),
+  senha: $("#senha"),
+  senhaCampo: $("#senha-campo"),
+  senhaSalvar: $("#senha-salvar"),
+  senhaEsquecer: $("#senha-esquecer"),
+  senhaFechar: $("#senha-fechar"),
 };
 
 const state = {
@@ -166,6 +191,7 @@ const state = {
   pockets: [], // bolsos do Garimpo como estão na tela, para o botão de venda
   sale: null, // venda manual aberta no diálogo: { id, symbol, sliceId, mode, sent, done, controller }
   size: null, // troca do valor de compra aberta no diálogo: { id, module, value, mode, sent, done, controller }
+  halt: null, // parar tudo ou retomar aberto no diálogo: { id, kind, sent, done, controller }
 };
 
 const charts = { lib: null, price: null, equity: null, days: null };
@@ -198,6 +224,17 @@ function boot() {
     if (button) openSale(button.dataset.sellSymbol, button.dataset.sellSlice);
   });
   els.vendaConfirmar.addEventListener("click", confirmSale);
+  els.travasConfirmar.addEventListener("click", confirmHalt);
+  els.travasFechar.addEventListener("click", closeHalt);
+  els.travas.addEventListener("close", closeHalt);
+  els.senhaSalvar.addEventListener("click", saveReadKey);
+  els.senhaEsquecer.addEventListener("click", () => {
+    writeReadKey("");
+    els.senhaCampo.value = "";
+    els.senha.close();
+    poll(true);
+  });
+  els.senhaFechar.addEventListener("click", () => els.senha.close());
   els.vendaFechar.addEventListener("click", () => els.venda.close());
   els.vendaEsquecerChave.addEventListener("click", () => {
     writeCommandKey("");
@@ -415,7 +452,7 @@ function loadExample() {
 async function loadLive(signal) {
   if (!state.apiBaseUrl) throw new Error("Configure o endereço da API em Conexão com a API.");
   const first = !state.overview;
-  const result = await fetchOverview(state.apiBaseUrl, { mode: state.mode, signal });
+  const result = await fetchOverview(state.apiBaseUrl, { mode: state.mode, signal, readKey: readReadKey() });
   const previousIds = new Set(state.timeline.map((i) => i.id));
   state.overview = result.overview;
   state.legacy = result.overview.source === "legacy";
@@ -423,12 +460,12 @@ async function loadLive(signal) {
     state.timeline = result.timeline;
     state.cursor = { before: null, beforeId: "", done: true };
   } else if (first || !state.timeline.length) {
-    const page = await fetchTimeline(state.apiBaseUrl, { mode: state.overview.mode, limit: 1000, signal });
+    const page = await fetchTimeline(state.apiBaseUrl, { readKey: readReadKey(), mode: state.overview.mode, limit: 1000, signal });
     state.timeline = page.items;
     state.cursor = { before: page.nextBefore, beforeId: page.nextBeforeId, done: !page.nextBefore };
   } else {
     const after = newestTime(state.timeline);
-    const page = await fetchTimeline(state.apiBaseUrl, { mode: state.overview.mode, after, limit: 200, signal });
+    const page = await fetchTimeline(state.apiBaseUrl, { readKey: readReadKey(), mode: state.overview.mode, after, limit: 200, signal });
     state.timeline = mergeTimeline(state.timeline, page.items, 5000);
   }
   state.freshIds = first ? new Set() : new Set(state.timeline.filter((i) => !previousIds.has(i.id)).map((i) => i.id));
@@ -445,7 +482,7 @@ async function loadAvisos(signal) {
   if (!hasPockets && !state.avisoTimeline.length) return;
   try {
     const after = newestTime(state.avisoTimeline);
-    const page = await fetchTimeline(state.apiBaseUrl, { mode: state.overview.mode, kinds: [AVISO_KIND], after, limit: after ? 200 : 500, signal });
+    const page = await fetchTimeline(state.apiBaseUrl, { readKey: readReadKey(), mode: state.overview.mode, kinds: [AVISO_KIND], after, limit: after ? 200 : 500, signal });
     state.avisoTimeline = mergeTimeline(state.avisoTimeline, page.items, 2000);
   } catch (error) {
     if (error?.name === "AbortError") throw error;
@@ -461,7 +498,7 @@ async function loadGarimpo(signal) {
   if (!hasPockets && !state.garimpoTimeline.length) return;
   try {
     const after = newestTime(state.garimpoTimeline);
-    const page = await fetchTimeline(state.apiBaseUrl, { mode: state.overview.mode, kinds: [GARIMPO_KIND], after, limit: after ? 200 : 1000, signal });
+    const page = await fetchTimeline(state.apiBaseUrl, { readKey: readReadKey(), mode: state.overview.mode, kinds: [GARIMPO_KIND], after, limit: after ? 200 : 1000, signal });
     state.garimpoTimeline = mergeTimeline(state.garimpoTimeline, page.items, 5000);
   } catch (error) {
     if (error?.name === "AbortError") throw error;
@@ -472,7 +509,7 @@ async function loadOlder() {
   if (state.cursor.done || state.example || state.legacy) return;
   els.maisLinha.disabled = true;
   try {
-    const page = await fetchTimeline(state.apiBaseUrl, {
+    const page = await fetchTimeline(state.apiBaseUrl, { readKey: readReadKey(),
       mode: state.overview?.mode,
       before: state.cursor.before,
       beforeId: state.cursor.beforeId,
@@ -608,10 +645,13 @@ function renderNotices() {
   if (state.example) {
     out.push(notice("info", "i-info", "Dados de exemplo", "Inventados para mostrar a tela, inclusive estado do mercado, freio de notícias e CDI, que o bot ainda não manda. Não são operações do bot.", state.apiBaseUrl ? ["Ver dados reais", () => setExample(false)] : null));
   }
-  if (state.error) {
+  if (state.error?.status === 401 && state.mode === "live") {
+    out.push(notice("warn", "i-alert", "O modo real pede a senha", "Os dados de dinheiro de verdade não são públicos. Digite a senha de leitura do painel para ver.", ["Digitar a senha", openReadKey]));
+  } else if (state.error) {
     const when = state.lastOk ? ` Os números abaixo são de ${formatAgo(state.lastOk)}.` : "";
     out.push(notice("danger", "i-alert", "Não deu para atualizar", `${state.error.message || state.error}${when}`, ["Tentar de novo", () => poll(true)]));
   }
+  if (ov && ov.mode === "live" && !state.example) out.push(liveNotice(ov));
   if (ov && state.legacy) {
     out.push(notice("info", "i-info", "Modo compatível", "A API publicada ainda não tem as rotas novas, então o painel monta tudo com as rotas antigas. Os sinais de mercado, freio e CDI aparecem depois do deploy da API nova."));
   }
@@ -631,6 +671,125 @@ function renderNotices() {
     }
   }
   els.avisos.replaceChildren(...out);
+}
+
+/** Faixa do modo real: dinheiro de verdade, com o estado das travas e o parar tudo. */
+function liveNotice(ov) {
+  const t = travasState(ov.signals);
+  if (!t) {
+    return notice("danger", "i-alert", "Dinheiro real", "Este é o modo real: as ordens vão para a Binance. O bot real ainda não mandou o estado das travas.", ["Parar tudo", () => openHalt(HALT)]);
+  }
+  const day = [
+    `Hoje comprou ${formatMoney(t.bought, "BRL")}${t.maxDailyBuy != null ? ` de ${formatMoney(t.maxDailyBuy, "BRL")}` : ""}`,
+    `resultado das vendas ${formatMoney(t.realized, "BRL", { signed: true })}${t.dailyLoss != null ? ` (para em ${formatMoney(-t.dailyLoss, "BRL")})` : ""}`,
+    t.maxOrder != null ? `cada compra até ${formatMoney(t.maxOrder, "BRL")}` : "",
+  ].filter(Boolean).join(", ") + ".";
+  if (t.paused) {
+    const why = t.pausedWhy ? `Motivo: ${t.pausedWhy}.` : "";
+    return notice("danger", "i-alert", "Dinheiro real · compras paradas", `Nenhuma compra nova sai; as vendas continuam. ${why} ${day}`, ["Retomar", () => openHalt(RESUME)]);
+  }
+  if (t.lossLocked) {
+    return notice("warn", "i-alert", "Dinheiro real · perda do dia no limite", `As compras param até amanhã; as vendas continuam. ${day}`, ["Parar tudo", () => openHalt(HALT)]);
+  }
+  return notice("warn", "i-alert", "Dinheiro real", `As ordens vão para a Binance. ${day}`, ["Parar tudo", () => openHalt(HALT)]);
+}
+
+function openReadKey() {
+  els.senhaCampo.value = "";
+  els.senha.showModal();
+  els.senhaCampo.focus();
+}
+
+function saveReadKey() {
+  const key = els.senhaCampo.value.trim();
+  if (!key) return els.senhaCampo.focus();
+  writeReadKey(key);
+  els.senha.close();
+  resetData();
+  poll(true);
+}
+
+/* ---------- parar tudo e retomar (modo real) ---------- */
+
+function openHalt(kind) {
+  if (state.halt?.kind !== kind || state.halt?.done) {
+    state.halt = { id: newCommandId(), kind, sent: false, done: false, controller: null };
+  }
+  const halt = kind === HALT;
+  els.travasTitulo.textContent = halt ? "Parar todas as compras reais" : "Retomar as compras reais";
+  els.travasResumo.textContent = halt
+    ? "O bot real para de comprar na hora em que pegar o pedido (até 15 segundos). As vendas continuam: alvo do Garimpo, faixa e stop da Maré. Para voltar, use Retomar."
+    : "As compras reais voltam a valer, dentro dos tetos por ordem e por dia. Confira antes se o motivo da parada já foi resolvido.";
+  els.travasPalavraRotulo.textContent = `Digite ${halt ? HALT_CONFIRM_WORD : RESUME_CONFIRM_WORD} para confirmar.`;
+  els.travasPalavra.value = "";
+  els.travasConfirmar.textContent = halt ? "Parar tudo" : "Retomar";
+  els.travasConfirmar.disabled = false;
+  els.travasFechar.textContent = "Cancelar";
+  els.travasChaveCampo.hidden = Boolean(readCommandKey());
+  els.travasEstado.textContent = state.halt.sent ? "Este pedido já foi enviado. Confirmar de novo só pergunta pelo mesmo pedido." : "";
+  setHaltError("");
+  els.travas.showModal();
+}
+
+function setHaltError(message) {
+  els.travasErro.textContent = message;
+  els.travasErro.hidden = !message;
+}
+
+async function confirmHalt() {
+  const h = state.halt;
+  if (!h || h.done) return;
+  setHaltError("");
+  const word = h.kind === HALT ? HALT_CONFIRM_WORD : RESUME_CONFIRM_WORD;
+  if (els.travasPalavra.value.trim().toUpperCase() !== word) {
+    setHaltError(`Digite ${word} para confirmar.`);
+    els.travasPalavra.focus();
+    return;
+  }
+  const key = readCommandKey() || els.travasChave.value.trim();
+  if (!key) {
+    setHaltError("Digite a chave do painel.");
+    els.travasChave.focus();
+    return;
+  }
+  h.controller?.abort();
+  const controller = new AbortController();
+  h.controller = controller;
+  els.travasConfirmar.disabled = true;
+  els.travasEstado.textContent = "Enviando o pedido…";
+  try {
+    const sent = await postHaltCommand(state.apiBaseUrl, key, { id: h.id, kind: h.kind }, { signal: controller.signal });
+    h.sent = true;
+    if (!readCommandKey() && els.travasLembrar.checked) writeCommandKey(key);
+    els.travasEstado.textContent = commandStatusText(sent);
+    const final = await waitForCommand(state.apiBaseUrl, key, h.id, {
+      signal: controller.signal,
+      onUpdate: (cmd) => (els.travasEstado.textContent = commandStatusText(cmd)),
+    });
+    if (final && ["done", "failed", "expired"].includes(final.status)) {
+      h.done = true;
+      els.travasFechar.textContent = "Fechar";
+      poll(true);
+    } else {
+      els.travasEstado.textContent = "O bot real ainda não respondeu. No Telegram do modo real, /parar também para tudo.";
+      els.travasConfirmar.disabled = false;
+    }
+  } catch (error) {
+    if (error?.name === "AbortError") return;
+    if (error?.status === 401) {
+      writeCommandKey("");
+      els.travasChaveCampo.hidden = false;
+    }
+    setHaltError(error?.message || "Não deu para enviar o pedido.");
+    els.travasEstado.textContent = h.sent ? "O pedido pode estar na API. Confirmar de novo só pergunta pelo mesmo pedido." : "";
+    els.travasConfirmar.disabled = false;
+  }
+}
+
+function closeHalt() {
+  const h = state.halt;
+  if (h && !h.sent) h.controller?.abort();
+  if (els.travas.open) els.travas.close();
 }
 
 function notice(tone, icon, title, text, action) {
