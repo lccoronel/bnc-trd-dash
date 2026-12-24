@@ -849,6 +849,7 @@ const AVISO_TYPES = {
   venda_auto: "Venda",
   resumo: "Resumo da manhã",
   botao: "Botão",
+  mare_perto: "Maré perto",
 };
 
 const AVISO_DELIVERED = {
@@ -859,7 +860,8 @@ const AVISO_DELIVERED = {
 };
 
 /**
- * Avisos do Garimpo que o bot mandou (sinal `garimpo_aviso`), do mais novo
+ * Avisos que o bot mandou (sinal `garimpo_aviso`: os do Garimpo e o da Maré
+ * perto da linha de compra, tipo `mare_perto`), do mais novo
  * para o mais antigo. O título é a primeira linha do texto da mensagem.
  */
 export function avisoRows(items) {
