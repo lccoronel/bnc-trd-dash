@@ -541,7 +541,26 @@ export function sampleLive(now = new Date()) {
     })),
     ...signals.filter((s) => s.kind !== "garimpo" && s.kind !== "mare").map((s) => ({ ...s, mode: "dry_run" })),
     ...garimpo.timeline,
+    ...sampleAvisos(now),
   ].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at) || (a.id < b.id ? 1 : -1));
 
   return { overview, timeline: { items: timeline, server_time: now.toISOString() } };
+}
+
+/** Dois avisos do Garimpo de exemplo, como o bot manda no Telegram. */
+function sampleAvisos(now) {
+  const at = (hoursAgo) => new Date(now.getTime() - hoursAgo * 3600 * 1000).toISOString();
+  return [
+    {
+      kind: "garimpo_aviso", id: "aviso-btcbrl-exemplo-1", occurred_at: at(5), mode: "dry_run", symbol: "BTCBRL",
+      data: { type: "queda", level_pct: "-3", price: "260700", reference_price: "268824", change_pct: "-3.02", ai_status: "ok", ai_view: "esperar",
+        ai_reason: "A queda ainda está longe da compra automática e o histórico mostra que costuma seguir.", delivered: "telegram",
+        text: "BTC caiu 3% desde a sua venda de 22/12\nR$ 268.824 → R$ 260.700." },
+    },
+    {
+      kind: "garimpo_aviso", id: "aviso-ethbrl-exemplo-1", occurred_at: at(2), mode: "dry_run", symbol: "ETHBRL",
+      data: { type: "queda", level_pct: "-2", price: "8480", reference_price: "8653.25", change_pct: "-2", ai_status: "indisponivel", delivered: "telegram",
+        text: "ETH caiu 2% desde a sua venda de 22/12\nR$ 8.653,25 → R$ 8.480,00." },
+    },
+  ];
 }

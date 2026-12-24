@@ -32,6 +32,8 @@ import {
   topSummary,
   withoutCdi,
   garimpoTrades,
+  AVISO_KIND,
+  avisoRows,
   mergeTimeline,
   newestTime,
   normalizeOverview,
@@ -81,6 +83,7 @@ const els = {
   mareResumo: $("#mare-resumo"),
   garimpoBolsos: $("#garimpo-bolsos"),
   garimpoTransacoes: $("#garimpo-transacoes"),
+  garimpoAvisos: $("#garimpo-avisos"),
   mareTransacoes: $("#mare-transacoes"),
   paresGrafico: $("#pares-grafico"),
   intervalos: $("#intervalos"),
@@ -142,6 +145,7 @@ const state = {
   overview: null,
   timeline: [],
   garimpoTimeline: [], // sinais do Garimpo: a API só manda quando pedido com kinds=garimpo
+  avisoTimeline: [], // avisos do Garimpo no Telegram: a API só manda quando pedido com kinds=garimpo_aviso
   cursor: { before: null, beforeId: "", done: true },
   freshIds: new Set(),
   error: null,
@@ -333,6 +337,7 @@ function resetData() {
   state.overview = null;
   state.timeline = [];
   state.garimpoTimeline = [];
+  state.avisoTimeline = [];
   state.cursor = { before: null, beforeId: "", done: true };
   state.freshIds.clear();
   state.error = null;
@@ -400,8 +405,9 @@ function loadExample() {
   const sample = sampleLive(new Date());
   state.overview = { ...normalizeOverview(sample.overview), example: true };
   const items = sample.timeline.items.map(normalizeTimelineItem).filter(Boolean);
-  state.timeline = items.filter((i) => i.kind !== GARIMPO_KIND);
+  state.timeline = items.filter((i) => i.kind !== GARIMPO_KIND && i.kind !== AVISO_KIND);
   state.garimpoTimeline = items.filter((i) => i.kind === GARIMPO_KIND);
+  state.avisoTimeline = items.filter((i) => i.kind === AVISO_KIND);
   state.cursor = { before: null, beforeId: "", done: true };
   state.legacy = false;
 }
@@ -427,6 +433,23 @@ async function loadLive(signal) {
   }
   state.freshIds = first ? new Set() : new Set(state.timeline.filter((i) => !previousIds.has(i.id)).map((i) => i.id));
   if (!state.legacy) await loadGarimpo(signal);
+  if (!state.legacy) await loadAvisos(signal);
+}
+
+/**
+ * Avisos do Garimpo que o bot mandou no Telegram. Se a API ainda não conhece
+ * o kind garimpo_aviso, o painel segue sem a lista.
+ */
+async function loadAvisos(signal) {
+  const hasPockets = state.overview.signals.some((s) => s.kind === GARIMPO_KIND);
+  if (!hasPockets && !state.avisoTimeline.length) return;
+  try {
+    const after = newestTime(state.avisoTimeline);
+    const page = await fetchTimeline(state.apiBaseUrl, { mode: state.overview.mode, kinds: [AVISO_KIND], after, limit: after ? 200 : 500, signal });
+    state.avisoTimeline = mergeTimeline(state.avisoTimeline, page.items, 2000);
+  } catch (error) {
+    if (error?.name === "AbortError") throw error;
+  }
 }
 
 /**
@@ -900,12 +923,37 @@ function renderGarimpo() {
     els.garimpoResumo.replaceChildren();
     els.garimpoBolsos.replaceChildren(el("p", { class: "waiting" }, state.legacy ? "Este modo da API não mostra o Garimpo." : "O bot ainda não mandou o Garimpo. Os bolsos aparecem depois da primeira vela diária com o módulo ligado."));
     els.garimpoTransacoes.replaceChildren();
+    els.garimpoAvisos.replaceChildren();
     return;
   }
   state.pockets = pockets;
   els.garimpoBolsos.replaceChildren(...pockets.map(pocketCard));
   const trades = garimpoTrades(state.garimpoTimeline).slice(0, 200);
   els.garimpoTransacoes.replaceChildren(transactionTable(garimpoRows(trades, pockets), "Nenhuma compra ou venda do Garimpo ainda."));
+  els.garimpoAvisos.replaceChildren(avisoTable(avisoRows(state.avisoTimeline).slice(0, 100)));
+}
+
+const AVISO_HEAD = ["Quando", "Par", "Tipo", "Aviso", "Visão da IA", "Entrega"];
+const AI_TONE = { comprar: "chip-up", vender: "chip-down", esperar: "chip-flat", segurar: "chip-flat" };
+
+/** Avisos do Garimpo, do mais novo para o mais antigo, com a visão da IA. */
+function avisoTable(rows) {
+  const head = el("thead", {}, el("tr", {}, AVISO_HEAD.map((h) => el("th", { scope: "col" }, h))));
+  const body = rows.map((r) => {
+    const ai = r.aiView
+      ? [el("span", { class: `chip ${AI_TONE[r.aiView] || "chip-flat"}` }, r.aiView), r.aiReason ? el("span", { class: "faint" }, ` ${r.aiReason}`) : ""]
+      : el("span", { class: "faint" }, r.aiStatus === "desligada" || !r.aiStatus ? "—" : "IA indisponível");
+    return el("tr", {}, [
+      el("td", { class: "mono" }, r.at ? formatWhen(r.at) : "—"),
+      el("td", {}, r.symbol),
+      el("td", {}, el("span", { class: "chip chip-accent" }, r.typeLabel)),
+      el("td", {}, r.title),
+      el("td", {}, ai),
+      el("td", { class: "faint" }, r.delivered),
+    ]);
+  });
+  if (!body.length) body.push(el("tr", {}, el("td", { colspan: String(AVISO_HEAD.length), class: "faint" }, "Nenhum aviso ainda. O bot avisa quando a moeda passa de um nível de queda desde a venda ou de alta da fatia.")));
+  return el("div", { class: "table-wrap tx-wrap" }, el("table", { class: "trades tx" }, [head, el("tbody", {}, body)]));
 }
 
 function pocketCard(p) {
