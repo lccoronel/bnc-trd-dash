@@ -17,6 +17,14 @@ export const GARIMPO_SELL = "garimpo_sell";
 export const GARIMPO_BUY = "garimpo_buy";
 export const MARE_SELL = "mare_sell";
 export const ORDER_SIZE = "order_size";
+/** Parar tudo e retomar do modo real. */
+export const HALT = "halt";
+export const RESUME = "resume";
+/** Senha de leitura do modo real (READ_TOKEN na Vercel). Fica só neste navegador. */
+export const READ_KEY_STORAGE = "bnc-trd-dash.readKey";
+/** Para parar ou retomar, o dono digita esta palavra. */
+export const HALT_CONFIRM_WORD = "PARAR";
+export const RESUME_CONFIRM_WORD = "RETOMAR";
 /** Menor valor de compra que a API aceita (o mínimo da Binance nos pares em reais). */
 export const MIN_ORDER_QUOTE = 10;
 /** Taxa por lado que o bot usa no Garimpo (0,1%). */
@@ -264,6 +272,41 @@ export async function postOrderSizeCommand(baseUrl, key, { id, mode, module, val
   return command;
 }
 
+/** Deixa na API o parar tudo ou o retomar do modo real. Mesmo `id`, mesmo pedido. */
+export async function postHaltCommand(baseUrl, key, { id, kind }, { fetchImpl = fetch, signal } = {}) {
+  const token = String(key || "").trim();
+  if (!token) throw new CommandError("Falta a chave do painel.");
+  if (kind !== HALT && kind !== RESUME) throw new CommandError("Pedido desconhecido.");
+  const { resp, body } = await call(fetchImpl, commandsUrl(baseUrl), {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", "Idempotency-Key": id },
+    body: JSON.stringify({ kind, mode: "live", confirm: true }),
+    signal,
+  });
+  if (!resp.ok) throw new CommandError(httpMessage(resp.status, body), resp.status);
+  const command = normalizeCommand(body);
+  if (!command?.id) throw new CommandError("A API respondeu sem o pedido.");
+  return command;
+}
+
+export function readReadKey(storage = globalThis.localStorage) {
+  try {
+    return (storage?.getItem(READ_KEY_STORAGE) || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+export function writeReadKey(value, storage = globalThis.localStorage) {
+  try {
+    if (value) storage?.setItem(READ_KEY_STORAGE, value);
+    else storage?.removeItem(READ_KEY_STORAGE);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function fetchCommand(baseUrl, key, id, { fetchImpl = fetch, signal } = {}) {
   const { resp, body } = await call(fetchImpl, commandsUrl(baseUrl, id), {
     headers: { Authorization: `Bearer ${String(key || "").trim()}` },
@@ -310,6 +353,23 @@ function defaultSleep(ms, signal) {
 
 /** Frase para o dono sobre onde o pedido está. */
 export function commandStatusText(command) {
+  if (command?.kind === HALT || command?.kind === RESUME) {
+    const halt = command.kind === HALT;
+    switch (command.status) {
+      case "pending":
+        return "Pedido na API. O bot pergunta a cada 15 segundos.";
+      case "running":
+        return halt ? "O bot pegou o pedido e está parando as compras." : "O bot pegou o pedido e está retomando as compras.";
+      case "done":
+        return command.result?.detail ? `Pronto: ${command.result.detail}.` : halt ? "Compras reais paradas." : "Compras reais retomadas.";
+      case "failed":
+        return command.result?.detail ? `O bot não fez: ${command.result.detail}.` : "O bot não fez o pedido.";
+      case "expired":
+        return "O bot real não pegou o pedido em 10 minutos. Confira se ele está no ar; no Telegram do modo real, /parar também para tudo.";
+      default:
+        return "Esperando a resposta do bot.";
+    }
+  }
   switch (command?.status) {
     case "pending":
       return "Pedido na API. O bot pergunta a cada 15 segundos.";

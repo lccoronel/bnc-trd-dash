@@ -71,6 +71,16 @@ No simulado, cada bolso do Garimpo com menos de 3 fatias abertas tem um botão *
 
 Ao confirmar, o painel deixa um pedido `garimpo_buy` na API, sem fatia, com a mesma chave do painel e o mesmo cuidado com o `Idempotency-Key`. A API aceita um pedido de compra esperando por par. O bot compra no preço do momento, e a fatia nova aparece marcada como **manual** no bolso e como "compra manual" na tabela. Ela conta no limite de 3 e vende no alvo como as outras.
 
+## Modo real
+
+Escolha **Real (dinheiro de verdade)** no seletor de modo. Os dados do real não são públicos: na primeira vez o painel pede a senha de leitura (`READ_TOKEN` na Vercel), que fica só neste navegador e só vai nos pedidos do modo real. Sem modo escolhido, o painel abre no simulado.
+
+No real o topo mostra uma faixa com o estado das travas: o que o bot comprou hoje contra o teto do dia, o resultado das vendas contra o limite de perda e o teto de cada compra.
+
+- **Parar tudo:** deixa o pedido `halt` na API com a chave do painel, depois de digitar PARAR. O bot real para de comprar; as vendas continuam. No Telegram do modo real, `/parar` faz o mesmo.
+- **Retomar:** pedido `resume`, depois de digitar RETOMAR.
+- **Vender agora** (Garimpo e Maré) pede VENDER. **Comprar agora** não aparece no real: lá só a regra compra.
+
 ## O que a tela pede à API
 
 - `GET /api/v1/overview?mode=` — estado do bot, totais, hoje, posições abertas, pares, motivos, dias, curva de resultado e o último sinal de cada tipo por par.

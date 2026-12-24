@@ -30,6 +30,8 @@ export const SIGNAL_KINDS = ["regime", "news_brake", "cdi", "garimpo", "mare", "
 /** O Garimpo fica fora da linha do tempo padrão da API; o painel pede à parte. */
 export const GARIMPO_KIND = "garimpo";
 export const CAIXA_KIND = "caixa";
+/** Sinal das travas do modo real: parar tudo e as contas do dia. Fica fora da linha do tempo. */
+export const TRAVAS_KIND = "travas";
 export const AVISO_KIND = "garimpo_aviso";
 export const EVENT_KINDS = ["order", "trade"];
 export const TIMELINE_LIMIT = 200;
@@ -85,7 +87,7 @@ function totalsFromSummary(summary) {
 export function normalizeSignal(raw) {
   if (!raw || typeof raw !== "object") return null;
   const kind = text(raw.kind).toLowerCase();
-  if (!SIGNAL_KINDS.includes(kind)) return null;
+  if (!SIGNAL_KINDS.includes(kind) && kind !== TRAVAS_KIND) return null;
   const data = raw.data && typeof raw.data === "object" && !Array.isArray(raw.data) ? raw.data : {};
   return {
     id: text(raw.id ?? raw.signal_id),
@@ -206,10 +208,12 @@ export function liveUrl(baseUrl, path, params = {}) {
   return url.toString();
 }
 
-async function getJson(url, fetchImpl, signal) {
+async function getJson(url, fetchImpl, signal, readKey = "") {
   let response;
+  const headers = { Accept: "application/json" };
+  if (readKey) headers.Authorization = `Bearer ${readKey}`;
   try {
-    response = await fetchImpl(url, { signal, headers: { Accept: "application/json" }, cache: "no-store" });
+    response = await fetchImpl(url, { signal, headers, cache: "no-store" });
   } catch (error) {
     if (error?.name === "AbortError") throw error;
     throw new ApiError("A conexão com a API falhou antes de uma resposta. Confira a rede e o endereço.", { url, kind: "network" });
@@ -223,7 +227,9 @@ async function getJson(url, fetchImpl, signal) {
       detail = "";
     }
     const message =
-      response.status === 404
+      response.status === 401 && readKey !== undefined && /mode=live/.test(url)
+        ? "O modo real pede a senha de leitura do painel."
+        : response.status === 404
         ? "A API não tem esta rota (erro 404)."
         : `A API respondeu com erro ${response.status}${detail ? `: ${detail}` : "."}`;
     throw new ApiError(message, { status: response.status, url, kind: "http" });
@@ -239,10 +245,11 @@ async function getJson(url, fetchImpl, signal) {
  * Busca a visão geral. Com 404 em /overview, cai nas rotas antigas e devolve
  * a mesma estrutura com source "legacy" e a linha do tempo já montada.
  */
-export async function fetchOverview(baseUrl, { mode = "", fetchImpl = fetch, signal, now = new Date() } = {}) {
+export async function fetchOverview(baseUrl, { mode = "", fetchImpl = fetch, signal, now = new Date(), readKey = "" } = {}) {
   const url = liveUrl(baseUrl, LIVE_ENDPOINTS.overview, { mode });
   try {
-    return { overview: normalizeOverview(await getJson(url, fetchImpl, signal)), timeline: null };
+    // A senha só vai no modo real: sem modo, a API abre no simulado.
+    return { overview: normalizeOverview(await getJson(url, fetchImpl, signal, mode === "live" ? readKey : "")), timeline: null };
   } catch (error) {
     if (error?.status !== 404) throw error;
   }
@@ -252,7 +259,7 @@ export async function fetchOverview(baseUrl, { mode = "", fetchImpl = fetch, sig
   return overviewFromLegacy(legacy, { mode, now });
 }
 
-export async function fetchTimeline(baseUrl, { mode = "", after = null, before = null, beforeId = "", symbol = "", kinds = [], limit = TIMELINE_LIMIT, fetchImpl = fetch, signal } = {}) {
+export async function fetchTimeline(baseUrl, { mode = "", after = null, before = null, beforeId = "", symbol = "", kinds = [], limit = TIMELINE_LIMIT, fetchImpl = fetch, signal, readKey = "" } = {}) {
   const url = liveUrl(baseUrl, LIVE_ENDPOINTS.timeline, {
     mode,
     after,
@@ -262,7 +269,7 @@ export async function fetchTimeline(baseUrl, { mode = "", after = null, before =
     kinds: kinds.length ? kinds.join(",") : "",
     limit,
   });
-  const payload = await getJson(url, fetchImpl, signal);
+  const payload = await getJson(url, fetchImpl, signal, mode === "live" ? readKey : "");
   return {
     items: (payload?.items || []).map(normalizeTimelineItem).filter(Boolean),
     nextBefore: parseTime(payload?.next_before),
@@ -577,6 +584,36 @@ export function garimpoPocket(signal, price = null, now = new Date()) {
     closedSlices: num(d.closed_slices) ?? 0,
     brakeWouldBlock: d.brake_would_block === true,
     slices,
+  };
+}
+
+/**
+ * Travas do modo real, do último sinal `travas`: se as compras estão paradas,
+ * por quê, e o que foi comprado e o resultado do dia contra os tetos. Nulo sem
+ * sinal (simulado ou bot antigo).
+ */
+export function travasState(signals) {
+  let latest = null;
+  for (const s of signals || []) {
+    if (s?.kind !== TRAVAS_KIND) continue;
+    if (!latest || (s.occurredAt?.getTime() ?? 0) > (latest.occurredAt?.getTime() ?? 0)) latest = s;
+  }
+  if (!latest) return null;
+  const d = latest.data || {};
+  return {
+    at: latest.occurredAt,
+    paused: d.paused === true,
+    pausedWhy: text(d.paused_why),
+    pausedBy: text(d.paused_by),
+    pausedAt: parseTime(d.paused_at),
+    day: text(d.day),
+    bought: num(d.bought_today_quote) ?? 0,
+    realized: num(d.realized_today_quote) ?? 0,
+    orders: Number.isFinite(Number(d.orders_today)) ? Number(d.orders_today) : 0,
+    maxOrder: num(d.max_order_quote),
+    maxDailyBuy: num(d.max_daily_buy_quote),
+    dailyLoss: num(d.daily_loss_limit_quote),
+    lossLocked: d.loss_locked === true,
   };
 }
 
