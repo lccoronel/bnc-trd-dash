@@ -26,10 +26,11 @@ export const LIVE_ENDPOINTS = {
   timeline: "/api/v1/timeline",
 };
 
-export const SIGNAL_KINDS = ["regime", "news_brake", "cdi", "garimpo", "mare", "caixa"];
+export const SIGNAL_KINDS = ["regime", "news_brake", "cdi", "garimpo", "mare", "caixa", "garimpo_aviso"];
 /** O Garimpo fica fora da linha do tempo padrão da API; o painel pede à parte. */
 export const GARIMPO_KIND = "garimpo";
 export const CAIXA_KIND = "caixa";
+export const AVISO_KIND = "garimpo_aviso";
 export const EVENT_KINDS = ["order", "trade"];
 export const TIMELINE_LIMIT = 200;
 export const MAX_TIMELINE_ITEMS = 1000;
@@ -839,4 +840,55 @@ export function topSummary({ mare = {}, pockets = [], garimpoTrades: gTrades = [
     lastMare,
     lastGarimpo,
   };
+}
+
+const AVISO_TYPES = {
+  queda: "Queda",
+  alta: "Alta",
+  compra_auto: "Compra",
+  venda_auto: "Venda",
+  resumo: "Resumo da manhã",
+  botao: "Botão",
+};
+
+const AVISO_DELIVERED = {
+  telegram: "Telegram",
+  guardado: "Guardado para a manhã",
+  log: "Só no log (sem Telegram)",
+  falhou: "Não saiu no Telegram",
+};
+
+/**
+ * Avisos do Garimpo que o bot mandou (sinal `garimpo_aviso`), do mais novo
+ * para o mais antigo. O título é a primeira linha do texto da mensagem.
+ */
+export function avisoRows(items) {
+  const rows = [];
+  const seen = new Set();
+  for (const item of items || []) {
+    const signal = item?.signal || (item?.kind === AVISO_KIND ? item : null);
+    if (!signal || signal.kind !== AVISO_KIND || seen.has(signal.id)) continue;
+    seen.add(signal.id);
+    const d = signal.data || {};
+    const type = text(d.type).toLowerCase();
+    const body = text(d.text);
+    const title = body ? body.split("\n")[0] : AVISO_TYPES[type] || "Aviso";
+    rows.push({
+      id: signal.id,
+      at: signal.occurredAt,
+      symbol: signal.symbol,
+      type,
+      typeLabel: AVISO_TYPES[type] || type || "Aviso",
+      title: type === "botao" ? text(d.button_result) || title : title,
+      level: num(d.level_pct),
+      price: num(d.price),
+      change: num(d.change_pct),
+      pnl: num(d.pnl_quote),
+      aiView: text(d.ai_view).toLowerCase(),
+      aiReason: text(d.ai_reason),
+      aiStatus: text(d.ai_status).toLowerCase(),
+      delivered: AVISO_DELIVERED[text(d.delivered).toLowerCase()] || text(d.delivered),
+    });
+  }
+  return rows.sort((a, b) => (b.at?.getTime() ?? 0) - (a.at?.getTime() ?? 0));
 }

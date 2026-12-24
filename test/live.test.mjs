@@ -7,6 +7,7 @@ import { INTERVALS, band, bandPosition, klineUrls, markersFor, parseKlines, plan
 import { formatMoney, formatSignedPercent } from "../js/format.js";
 import {
   assetOf,
+  avisoRows,
   brakeState,
   fetchOverview,
   fetchTimeline,
@@ -648,5 +649,26 @@ describe("caixa comum", () => {
     assert.ok(Math.abs(p.equity - 0.0015569720867166434 * 300000) < 1e-6);
     assert.ok(Math.abs(p.result - (p.equity - 400)) < 1e-6);
     assert.ok(p.resultPct > 16 && p.resultPct < 17);
+  });
+});
+
+describe("avisos do Garimpo", () => {
+  test("lê o sinal garimpo_aviso e monta a lista do mais novo para o mais antigo", () => {
+    const raw = (id, at, data) => ({ kind: "garimpo_aviso", id, occurred_at: at, symbol: "BTCBRL", mode: "dry_run", data });
+    const items = [
+      raw("a1", "2026-12-24T13:15:00Z", { type: "queda", level_pct: "-5", price: "255100", change_pct: "-5.1", ai_view: "esperar", ai_status: "ok", ai_reason: "A queda costuma seguir.", delivered: "telegram", text: "BTC caiu 5,1% desde a sua venda\nR$ 268.824 → R$ 255.100" }),
+      raw("a2", "2026-12-24T14:00:00Z", { type: "botao", price: "255000", button_action: "buy", button_result: "Feito (simulado): comprei R$ 400,00 de BTC", delivered: "telegram" }),
+      raw("a3", "2026-12-24T06:00:00Z", { type: "queda", level_pct: "-2", price: "263000", ai_status: "indisponivel", delivered: "guardado" }),
+    ].map(normalizeTimelineItem);
+    assert.ok(items.every(Boolean), "o kind garimpo_aviso precisa ser aceito");
+    const rows = avisoRows(items);
+    assert.deepEqual(rows.map((r) => r.id), ["a2", "a1", "a3"]);
+    assert.equal(rows[1].title, "BTC caiu 5,1% desde a sua venda");
+    assert.equal(rows[1].aiView, "esperar");
+    assert.equal(rows[1].level, -5);
+    assert.equal(rows[0].title, "Feito (simulado): comprei R$ 400,00 de BTC");
+    assert.equal(rows[0].typeLabel, "Botão");
+    assert.equal(rows[2].delivered, "Guardado para a manhã");
+    assert.equal(rows[2].aiView, "");
   });
 });
