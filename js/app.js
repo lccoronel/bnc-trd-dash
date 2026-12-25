@@ -80,7 +80,6 @@ const DAILY_LIMIT = 400;
 const $ = (sel) => document.querySelector(sel);
 const els = {
   status: $("#status-bot"),
-  modo: $("#modo"),
   atualizar: $("#botao-atualizar"),
   contagem: $("#contagem"),
   config: $("#botao-config"),
@@ -166,7 +165,8 @@ const state = {
   apiBaseUrl: "",
   urlOrigin: "none",
   example: false,
-  mode: "",
+  // O painel só mostra o bot real. O simulado foi desligado em 25/12/2026.
+  mode: "live",
   overview: null,
   timeline: [],
   garimpoTimeline: [], // sinais do Garimpo: a API só manda quando pedido com kinds=garimpo
@@ -210,11 +210,6 @@ function boot() {
   els.config.addEventListener("click", () => {
     els.conexao.open = true;
     els.conexao.scrollIntoView({ behavior: "smooth", block: "start" });
-  });
-  els.modo.addEventListener("change", () => {
-    state.mode = els.modo.value;
-    resetData();
-    poll(true);
   });
   els.maisLinha.addEventListener("click", loadOlder);
   els.garimpoBolsos.addEventListener("click", (event) => {
@@ -636,7 +631,6 @@ function renderStatus() {
     if (ov.online) nodes.push(chip(`último sinal ${formatAgo(inst.lastSeen, now)}`, "", "i-pulse"));
   }
   els.status.replaceChildren(...nodes);
-  if (els.modo.value !== state.mode) els.modo.value = state.mode;
 }
 
 function renderNotices() {
@@ -656,7 +650,7 @@ function renderNotices() {
     out.push(notice("info", "i-info", "Modo compatível", "A API publicada ainda não tem as rotas novas, então o painel monta tudo com as rotas antigas. Os sinais de mercado, freio e CDI aparecem depois do deploy da API nova."));
   }
   if (ov && ov.instance && !ov.online && !state.example) {
-    out.push(notice("warn", "i-alert", "O bot não está mandando sinal de vida", `O último heartbeat chegou ${formatAgo(ov.instance.lastSeen)}. Sem o bot no ar não entram ordens novas${ov.mode === "dry_run" ? ", e no simulado as posições abertas somem quando ele reinicia. Se quem está ligado é o bot real, escolha Real no seletor de modo e ponha a senha de leitura" : ""}.`));
+    out.push(notice("warn", "i-alert", "O bot não está mandando sinal de vida", `O último heartbeat chegou ${formatAgo(ov.instance.lastSeen)}. Sem o bot no ar não entram ordens novas, e ninguém vende pelo stop.`));
   }
   const stale = ov?.positions.filter((p) => p.stale) || [];
   if (stale.length) {
@@ -1283,8 +1277,8 @@ function renderCaixa() {
   const pockets = state.overview && !state.legacy ? shownPockets(state.overview.signals) : [];
   const slice = c?.garimpoSlice ?? pockets.find((p) => p.sliceQuote != null)?.sliceQuote;
   els.garimpoDica.textContent = c || slice != null
-    ? `Módulo de quedas, com fatias separadas da Maré e dinheiro do caixa comum. Compra uma fatia de ${slice != null ? formatMoney(slice, "BRL") : "valor fixo"} quando o preço fica 40% abaixo da máxima de 90 dias (até 3 fatias) e vende cada fatia quando ela dobra (+100%).${state.overview?.mode === "live" ? "" : " Só no simulado."}`
-    : "Módulo de quedas, com dinheiro próprio e separado da Maré. Compra 1/3 do bolso quando o preço fica 40% abaixo da máxima de 90 dias (até 3 fatias) e vende cada fatia quando ela dobra (+100%). Só no simulado.";
+    ? `Módulo de quedas, com fatias separadas da Maré e dinheiro do caixa comum. Compra uma fatia de ${slice != null ? formatMoney(slice, "BRL") : "valor fixo"} quando o preço fica 40% abaixo da máxima de 90 dias (até 3 fatias) e vende cada fatia quando ela dobra (+100%).`
+    : "Módulo de quedas, com dinheiro próprio e separado da Maré. Compra 1/3 do bolso quando o preço fica 40% abaixo da máxima de 90 dias (até 3 fatias) e vende cada fatia quando ela dobra (+100%).";
   if (!c) {
     els.caixaResumo.replaceChildren();
     els.caixaNota.textContent = "";

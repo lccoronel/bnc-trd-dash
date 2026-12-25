@@ -113,6 +113,7 @@ describe("modo real", () => {
     for (const id of ["travas", "travas-palavra", "travas-confirmar", "senha", "senha-campo"]) {
       assert.match(html, new RegExp(`id="${id}"`));
     }
-    assert.match(html, /Real \(dinheiro de verdade\)/);
+    // O painel só mostra o bot real: sem seletor de modo.
+    assert.doesNotMatch(html, /id="modo"/);
   });
 });
