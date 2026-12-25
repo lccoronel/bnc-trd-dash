@@ -656,7 +656,7 @@ function renderNotices() {
     out.push(notice("info", "i-info", "Modo compatível", "A API publicada ainda não tem as rotas novas, então o painel monta tudo com as rotas antigas. Os sinais de mercado, freio e CDI aparecem depois do deploy da API nova."));
   }
   if (ov && ov.instance && !ov.online && !state.example) {
-    out.push(notice("warn", "i-alert", "O bot não está mandando sinal de vida", `O último heartbeat chegou ${formatAgo(ov.instance.lastSeen)}. Sem o bot no ar não entram ordens novas${ov.mode === "dry_run" ? ", e no simulado as posições abertas somem quando ele reinicia" : ""}.`));
+    out.push(notice("warn", "i-alert", "O bot não está mandando sinal de vida", `O último heartbeat chegou ${formatAgo(ov.instance.lastSeen)}. Sem o bot no ar não entram ordens novas${ov.mode === "dry_run" ? ", e no simulado as posições abertas somem quando ele reinicia. Se quem está ligado é o bot real, escolha Real no seletor de modo e ponha a senha de leitura" : ""}.`));
   }
   const stale = ov?.positions.filter((p) => p.stale) || [];
   if (stale.length) {

@@ -33,16 +33,18 @@ const travas = {
 };
 
 describe("modo real", () => {
-  test("a senha de leitura só vai no pedido do modo real", async () => {
+  test("a senha de leitura vai no modo real e no automático, nunca no simulado", async () => {
     const { calls, fetchImpl } = recorder(200, { mode: "live", signals: [] });
     await fetchOverview("https://api.example", { mode: "live", readKey: "segredo", fetchImpl });
     await fetchOverview("https://api.example", { mode: "", readKey: "segredo", fetchImpl });
     await fetchTimeline("https://api.example", { mode: "live", readKey: "segredo", fetchImpl });
     await fetchTimeline("https://api.example", { mode: "dry_run", readKey: "segredo", fetchImpl });
+    await fetchOverview("https://api.example", { mode: "dry_run", readKey: "segredo", fetchImpl });
     assert.equal(calls[0].init.headers.Authorization, "Bearer segredo");
-    assert.equal(calls[1].init.headers.Authorization, undefined);
+    assert.equal(calls[1].init.headers.Authorization, "Bearer segredo");
     assert.equal(calls[2].init.headers.Authorization, "Bearer segredo");
     assert.equal(calls[3].init.headers.Authorization, undefined);
+    assert.equal(calls[4].init.headers.Authorization, undefined);
   });
 
   test("sem senha o modo real responde 401 com uma frase clara", async () => {
