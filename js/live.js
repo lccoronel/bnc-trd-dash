@@ -617,6 +617,28 @@ export function travasState(signals) {
     maxDailyBuy: num(d.max_daily_buy_quote),
     dailyLoss: num(d.daily_loss_limit_quote),
     lossLocked: d.loss_locked === true,
+    account: accountState(d.account),
+  };
+}
+
+/**
+ * Saldo da conta spot que o bot real leu na Binance, dentro do sinal `travas`.
+ * Nulo em bot antigo ou sem leitura.
+ */
+export function accountState(a) {
+  if (!a || typeof a !== "object") return null;
+  const free = num(a.free_quote);
+  if (free == null) return null;
+  return {
+    quote: text(a.quote_asset) || "BRL",
+    free,
+    locked: num(a.locked_quote) ?? 0,
+    total: num(a.total_quote) ?? free,
+    unpriced: Number.isFinite(Number(a.unpriced_assets)) ? Number(a.unpriced_assets) : 0,
+    at: parseTime(a.checked_at),
+    assets: (Array.isArray(a.assets) ? a.assets : [])
+      .map((x) => ({ asset: text(x?.asset), quantity: num(x?.quantity), value: x?.priced ? num(x?.value_quote) : null }))
+      .filter((x) => x.asset),
   };
 }
 

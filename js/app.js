@@ -1283,7 +1283,7 @@ function renderCaixa() {
   const pockets = state.overview && !state.legacy ? shownPockets(state.overview.signals) : [];
   const slice = c?.garimpoSlice ?? pockets.find((p) => p.sliceQuote != null)?.sliceQuote;
   els.garimpoDica.textContent = c || slice != null
-    ? `Módulo de quedas, com fatias separadas da Maré e dinheiro do caixa comum. Compra uma fatia de ${slice != null ? formatMoney(slice, "BRL") : "valor fixo"} quando o preço fica 40% abaixo da máxima de 90 dias (até 3 fatias) e vende cada fatia quando ela dobra (+100%). Só no simulado.`
+    ? `Módulo de quedas, com fatias separadas da Maré e dinheiro do caixa comum. Compra uma fatia de ${slice != null ? formatMoney(slice, "BRL") : "valor fixo"} quando o preço fica 40% abaixo da máxima de 90 dias (até 3 fatias) e vende cada fatia quando ela dobra (+100%).${state.overview?.mode === "live" ? "" : " Só no simulado."}`
     : "Módulo de quedas, com dinheiro próprio e separado da Maré. Compra 1/3 do bolso quando o preço fica 40% abaixo da máxima de 90 dias (até 3 fatias) e vende cada fatia quando ela dobra (+100%). Só no simulado.";
   if (!c) {
     els.caixaResumo.replaceChildren();
@@ -1295,8 +1295,15 @@ function renderCaixa() {
   const count = (n, one, many) => `${formatCount(n)} ${n === 1 ? one : many}`;
   const sizeButton = (module) =>
     el("button", { type: "button", class: "button button-ghost button-small", "data-order-size": module, disabled: state.example ? "" : null, title: state.example ? "Só funciona com a API de verdade." : null }, "Trocar valor");
+  const live = state.overview?.mode === "live";
+  const acct = live ? travasState(state.overview.signals)?.account : null;
+  const accountKpi = acct
+    ? kpi("i-coins", "Na Binance", formatMoney(acct.free, acct.quote), "", `livres em reais${acct.total > acct.free + 0.005 ? ` · total estimado ${formatMoney(acct.total, acct.quote)}` : ""}`, null, "",
+      `Saldo da sua conta spot, lido pelo bot${acct.at ? ` ${formatAgo(acct.at)}` : ""}. O bot só usa até ${formatMoney(c.capital, q)}; o resto ele não mexe.${acct.locked > 0 ? ` Travado em ordens: ${formatMoney(acct.locked, acct.quote)}.` : ""}`)
+    : null;
   els.caixaResumo.replaceChildren(
-    kpi("i-coins", "Livre agora", formatMoney(c.cash, q), c.cash < 0 ? "loss" : "", `de ${formatMoney(c.capital, q)} no caixa`, free, "", "Dinheiro que ainda pode comprar. A barra mostra quanto do caixa está livre."),
+    ...(accountKpi ? [accountKpi] : []),
+    kpi("i-coins", live ? "Caixa do bot" : "Livre agora", formatMoney(c.cash, q), c.cash < 0 ? "loss" : "", live ? `livres, de até ${formatMoney(c.capital, q)} que o bot pode usar` : `de ${formatMoney(c.capital, q)} no caixa`, free, "", live ? "Quanto o bot ainda pode gastar em compras. Ele nunca passa do teto nem do saldo livre da conta." : "Dinheiro que ainda pode comprar. A barra mostra quanto do caixa está livre."),
     kpi("i-wave", "Na Maré", formatMoney(c.mareInvested, q), "", c.mareCount ? count(c.mareCount, "posição aberta", "posições abertas") : "Nenhuma posição aberta", null, "", "Quanto custaram as posições abertas da Maré."),
     kpi("i-entry", "No Garimpo", formatMoney(c.garimpoInvested, q), "", c.garimpoCount ? count(c.garimpoCount, "fatia aberta", "fatias abertas") : "Nenhuma fatia aberta", null, "", "Quanto custaram as fatias abertas do Garimpo."),
     kpi("i-check", "Cada compra da Maré", c.mareOrder != null ? formatMoney(c.mareOrder, q) : "—", "", sizeButton("mare"), null, "", "Valor fixo de cada compra nova da Maré. O que já está aberto fica como está."),
@@ -1310,7 +1317,14 @@ function renderCaixa() {
     parts.push("Nenhuma compra foi pulada por falta de caixa.");
   }
   parts.push(`Resultado que já voltou ao caixa: ${formatMoney(c.realized, q, { signed: true })}.`);
-  if (c.at) parts.push(`Atualizado ${formatAgo(c.at)}.`);
+  if (live && acct) {
+    parts.push(`Na Binance há ${formatMoney(acct.free, acct.quote)} livres em reais; o bot só usa até ${formatMoney(c.capital, q)}.`);
+    if (acct.unpriced > 0) parts.push(`${formatCount(acct.unpriced)} ${acct.unpriced === 1 ? "moeda ficou" : "moedas ficaram"} fora do total por falta de preço em reais.`);
+    if (acct.at) parts.push(`Saldo lido ${formatAgo(acct.at)}.`);
+  } else if (live) {
+    parts.push("O saldo da conta aparece aqui quando o bot real mandar a primeira leitura.");
+  }
+  if (c.at) parts.push(`Caixa atualizado ${formatAgo(c.at)}.`);
   els.caixaNota.textContent = parts.join(" ");
 }
 

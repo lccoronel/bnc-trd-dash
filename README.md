@@ -75,6 +75,8 @@ Ao confirmar, o painel deixa um pedido `garimpo_buy` na API, sem fatia, com a me
 
 Escolha **Real (dinheiro de verdade)** no seletor de modo. Os dados do real não são públicos: na primeira vez o painel pede a senha de leitura (`READ_TOKEN` na Vercel), que fica só neste navegador e só vai nos pedidos do modo real e do modo automático. Sem modo escolhido, o painel mostra o bot que mandou sinal de vida por último: com a senha guardada, pode ser o real; sem ela, só o simulado. O histórico do simulado continua na opção Simulado.
 
+No real, a seção do caixa mostra também **Na Binance**: o saldo livre em reais da sua conta spot e o total estimado, que o bot real lê a cada 5 minutos (só leitura) e manda junto com as travas. O **Caixa do bot** ao lado é o que ele ainda pode gastar: nunca passa do teto (`live.max_cash_quote`, hoje R$ 2.000) nem do saldo livre da conta.
+
 No real o topo mostra uma faixa com o estado das travas: o que o bot comprou hoje contra o teto do dia, o resultado das vendas contra o limite de perda e o teto de cada compra.
 
 - **Parar tudo:** deixa o pedido `halt` na API com a chave do painel, depois de digitar PARAR. O bot real para de comprar; as vendas continuam. No Telegram do modo real, `/parar` faz o mesmo.
