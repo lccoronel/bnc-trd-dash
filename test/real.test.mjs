@@ -71,6 +71,27 @@ describe("modo real", () => {
     assert.equal(t.dailyLoss, 300);
     assert.equal(normalizeTimelineItem({ ...travas, kind: "travas", id: "trv-1" }), null);
     assert.equal(travasState([]), null);
+    assert.equal(t.account, null);
+  });
+
+  test("o saldo da Binance vem dentro do sinal travas", () => {
+    const sig = normalizeSignal({
+      ...travas,
+      data: {
+        ...travas.data,
+        account: {
+          quote_asset: "BRL", free_quote: "2209.98", locked_quote: "0", total_quote: "2210.03", unpriced_assets: 0,
+          checked_at: "2026-12-25T16:00:00Z", assets: [{ asset: "USDT", quantity: "0.0079849", value_quote: "0.05", priced: true }],
+        },
+      },
+    });
+    const a = travasState([sig]).account;
+    assert.equal(a.free, 2209.98);
+    assert.equal(a.total, 2210.03);
+    assert.equal(a.quote, "BRL");
+    assert.equal(a.assets[0].asset, "USDT");
+    assert.equal(a.assets[0].value, 0.05);
+    assert.equal(a.at.toISOString(), "2026-12-25T16:00:00.000Z");
   });
 
   test("parar tudo manda halt no modo real com a chave do painel", async () => {
