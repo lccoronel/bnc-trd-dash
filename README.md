@@ -73,7 +73,7 @@ Ao confirmar, o painel deixa um pedido `garimpo_buy` na API, sem fatia, com a me
 
 ## Modo real
 
-Escolha **Real (dinheiro de verdade)** no seletor de modo. Os dados do real não são públicos: na primeira vez o painel pede a senha de leitura (`READ_TOKEN` na Vercel), que fica só neste navegador e só vai nos pedidos do modo real. Sem modo escolhido, o painel abre no simulado.
+Escolha **Real (dinheiro de verdade)** no seletor de modo. Os dados do real não são públicos: na primeira vez o painel pede a senha de leitura (`READ_TOKEN` na Vercel), que fica só neste navegador e só vai nos pedidos do modo real e do modo automático. Sem modo escolhido, o painel mostra o bot que mandou sinal de vida por último: com a senha guardada, pode ser o real; sem ela, só o simulado. O histórico do simulado continua na opção Simulado.
 
 No real o topo mostra uma faixa com o estado das travas: o que o bot comprou hoje contra o teto do dia, o resultado das vendas contra o limite de perda e o teto de cada compra.
 

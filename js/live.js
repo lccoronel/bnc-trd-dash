@@ -248,8 +248,11 @@ async function getJson(url, fetchImpl, signal, readKey = "") {
 export async function fetchOverview(baseUrl, { mode = "", fetchImpl = fetch, signal, now = new Date(), readKey = "" } = {}) {
   const url = liveUrl(baseUrl, LIVE_ENDPOINTS.overview, { mode });
   try {
-    // A senha só vai no modo real: sem modo, a API abre no simulado.
-    return { overview: normalizeOverview(await getJson(url, fetchImpl, signal, mode === "live" ? readKey : "")), timeline: null };
+    // A senha vai no modo real e no automático: sem modo, a API escolhe o bot
+    // mais recente e só pode escolher o real quando recebe a senha. Senha
+    // errada no automático não dá erro: a API só deixa o real de fora.
+    const key = mode === "live" || !mode ? readKey : "";
+    return { overview: normalizeOverview(await getJson(url, fetchImpl, signal, key)), timeline: null };
   } catch (error) {
     if (error?.status !== 404) throw error;
   }
