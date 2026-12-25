@@ -47,15 +47,6 @@
         <span class="pill pill-wait"><span class="dot"></span>Conectando…</span>
       </div>
       <div class="bar-actions">
-        <label class="mode-select">
-          <span class="sr-only">Modo</span>
-          <select id="modo">
-            <option value="">Modo do bot</option>
-            <option value="dry_run">Simulado</option>
-            <option value="testnet">Testnet</option>
-            <option value="live">Real (dinheiro de verdade)</option>
-          </select>
-        </label>
         <button type="button" class="icon-button" id="botao-atualizar" title="Atualizar agora">
           <svg class="icon"><use href="#i-refresh" /></svg>
           <span id="contagem" class="countdown">—</span>
@@ -75,7 +66,7 @@
       <section class="section" aria-labelledby="titulo-caixa" id="secao-caixa" hidden>
         <div class="section-head">
           <h2 id="titulo-caixa">Caixa comum</h2>
-          <p class="hint">O dinheiro que a Maré e o Garimpo dividem no simulado. Cada compra sai daqui com valor fixo e cada venda volta para cá. Sem dinheiro para a compra, ela é pulada e o motivo aparece aqui.</p>
+          <p class="hint">O dinheiro que a Maré e o Garimpo dividem. Cada compra sai daqui com valor fixo e cada venda volta para cá. Sem dinheiro para a compra, ela é pulada e o motivo aparece aqui.</p>
         </div>
         <div class="kpis module-kpis" id="caixa-resumo" aria-label="Caixa comum"></div>
         <p class="hint" id="caixa-nota"></p>
@@ -98,7 +89,7 @@
       <section class="section" aria-labelledby="titulo-garimpo" id="secao-garimpo">
         <div class="section-head">
           <h2 id="titulo-garimpo">Garimpo</h2>
-          <p class="hint" id="garimpo-dica">Módulo de quedas, com fatias separadas da Maré. Compra uma fatia quando o preço fica 40% abaixo da máxima de 90 dias (até 3 fatias) e vende cada fatia quando ela dobra (+100%). Só no simulado.</p>
+          <p class="hint" id="garimpo-dica">Módulo de quedas, com fatias separadas da Maré. Compra uma fatia quando o preço fica 40% abaixo da máxima de 90 dias (até 3 fatias) e vende cada fatia quando ela dobra (+100%).</p>
         </div>
         <div class="kpis module-kpis" id="garimpo-resumo" aria-label="Resumo do Garimpo"></div>
         <div class="pairs" id="garimpo-bolsos"></div>

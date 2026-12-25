@@ -4,7 +4,7 @@ Site estático que mostra em tempo real o que o bot está fazendo na Binance: se
 
 A API publicada é [bnc-trd-api](https://github.com/lccoronel/bnc-trd-api), em `https://bnc-trd-api.vercel.app`. O formato dos eventos está no contrato do bot, em [docs/api-relatorio.md](https://github.com/lccoronel/bnc-trd/blob/cursor/report-dashboard-events-152a/docs/api-relatorio.md) (pull request [bnc-trd#3](https://github.com/lccoronel/bnc-trd/pull/3)).
 
-O resultado é aproximado: a taxa só entra quando o bot manda a estimativa. Simulado (`dry_run`), testnet e ao vivo (`live`) nunca se misturam; o seletor de modo no topo escolhe qual ver (sem escolha, vale o modo do bot que falou por último).
+O resultado é aproximado: a taxa só entra quando o bot manda a estimativa. Desde 25/12/2026 o painel mostra só o bot real (`live`), sem seletor de modo: o simulado foi desligado.
 
 ## Configurar a URL da API
 
@@ -73,7 +73,7 @@ Ao confirmar, o painel deixa um pedido `garimpo_buy` na API, sem fatia, com a me
 
 ## Modo real
 
-Escolha **Real (dinheiro de verdade)** no seletor de modo. Os dados do real não são públicos: na primeira vez o painel pede a senha de leitura (`READ_TOKEN` na Vercel), que fica só neste navegador e só vai nos pedidos do modo real e do modo automático. Sem modo escolhido, o painel mostra o bot que mandou sinal de vida por último: com a senha guardada, pode ser o real; sem ela, só o simulado. O histórico do simulado continua na opção Simulado.
+O painel abre sempre no real. Os dados do real não são públicos: na primeira vez o painel pede a senha de leitura (`READ_TOKEN` na Vercel), que fica só neste navegador.
 
 No real, a seção do caixa mostra também **Na Binance**: o saldo livre em reais da sua conta spot e o total estimado, que o bot real lê a cada 5 minutos (só leitura) e manda junto com as travas. O **Caixa do bot** ao lado é o que ele ainda pode gastar: nunca passa do teto (`live.max_cash_quote`, hoje R$ 2.000) nem do saldo livre da conta.
 
