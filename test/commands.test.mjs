@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import {
+  BUY_CONFIRM_WORD,
   COMMAND_KEY_STORAGE,
+  confirmWordFor,
+  realBuyBlock,
   CommandError,
   commandStatusText,
   GARIMPO_BUY,
@@ -200,5 +203,38 @@ describe("compra manual do Garimpo", () => {
     assert.equal(commandStatusText({ kind: GARIMPO_BUY, status: "done" }), "Fatia comprada.");
     assert.match(commandStatusText({ kind: GARIMPO_BUY, status: "failed", result: { detail: "caixa sem dinheiro; nada foi comprado" } }), /não comprou: caixa sem dinheiro/);
     assert.match(commandStatusText({ kind: GARIMPO_BUY, status: "expired" }), /nada foi comprado/);
+  });
+});
+
+describe("compra manual no real", () => {
+  const pocket = { symbol: "BTCBRL", price: 500000, sliceQuote: 50, maxSlices: 3, slices: [] };
+  const travas = { paused: false, lossLocked: false, bought: 0, maxOrder: 400, maxDailyBuy: 800 };
+
+  test("as travas do último sinal seguram a compra antes do pedido", () => {
+    assert.equal(manualBuyCheck(pocket, { cash: 2000, travas }).ok, true);
+    const paused = manualBuyCheck(pocket, { cash: 2000, travas: { ...travas, paused: true } });
+    assert.equal(paused.ok, false);
+    assert.match(paused.reason, /paradas/);
+    assert.match(manualBuyCheck(pocket, { cash: 2000, travas: { ...travas, lossLocked: true } }).reason, /perda do dia/);
+    assert.match(manualBuyCheck(pocket, { cash: 2000, value: 450, travas }).reason, /teto por ordem de R\$ 400,00/);
+    const day = manualBuyCheck(pocket, { cash: 2000, travas: { ...travas, bought: 780 } });
+    assert.equal(day.ok, false);
+    assert.match(day.reason, /já comprou R\$ 780,00 de R\$ 800,00/);
+    assert.equal(manualBuyCheck(pocket, { cash: 2000, travas: { ...travas, bought: 750 } }).ok, true);
+    assert.equal(realBuyBlock(null, 50), "");
+  });
+
+  test("a compra real pede COMPRAR e a venda real pede VENDER", () => {
+    assert.equal(confirmWordFor(GARIMPO_BUY), BUY_CONFIRM_WORD);
+    assert.equal(BUY_CONFIRM_WORD, "COMPRAR");
+    assert.equal(confirmWordFor("garimpo_sell"), "VENDER");
+    assert.equal(confirmWordFor("mare_sell"), "VENDER");
+    assert.equal(needsConfirmWord("live"), true);
+  });
+
+  test("o pedido de compra real vai com mode live e sem valor", async () => {
+    const { impl, calls } = fakeFetch(() => ({ status: 201, body: { command: { id: "cmd-real000001", kind: "garimpo_buy", mode: "live", symbol: "BTCBRL", slice_id: "compra", status: "pending" } } }));
+    await postSellCommand("https://api.example", "k", { id: "cmd-real000001", kind: GARIMPO_BUY, mode: "live", symbol: "BTCBRL" }, { fetchImpl: impl });
+    assert.deepEqual(JSON.parse(calls[0].init.body), { kind: "garimpo_buy", mode: "live", symbol: "BTCBRL", confirm: true });
   });
 });

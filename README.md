@@ -67,7 +67,7 @@ Ao confirmar, o painel faz `POST /api/v1/commands` com a chave do painel e um id
 
 ## Comprar agora uma fatia do Garimpo
 
-No simulado, cada bolso do Garimpo com menos de 3 fatias abertas tem um botão **Comprar agora**. Ele abre a mesma confirmação, com o preço desta tela, o valor da fatia (o do caixa comum), a taxa de 0,1%, o preço alvo de +100%, quanto sobra no caixa comum e quantas fatias ficam abertas. Ela avisa quando o preço está acima de uma fatia aberta, quando o freio de notícias seguraria uma compra automática (a compra manual não é segurada) e quando há uma venda manual recente (a compra libera a trava de 10%). Com o caixa sem o valor da fatia, o botão de confirmar fica desligado.
+No simulado e no real, cada bolso do Garimpo com menos de 3 fatias abertas tem um botão **Comprar agora**. Ele abre a mesma confirmação, com o preço desta tela, o valor da fatia (o do caixa comum), a taxa de 0,1%, o preço alvo de +100%, quanto sobra no caixa comum e quantas fatias ficam abertas. Ela avisa quando o preço está acima de uma fatia aberta, quando o freio de notícias seguraria uma compra automática (a compra manual não é segurada) e quando há uma venda manual recente (a compra libera a trava de 10%). Com o caixa sem o valor da fatia, o botão de confirmar fica desligado.
 
 Ao confirmar, o painel deixa um pedido `garimpo_buy` na API, sem fatia, com a mesma chave do painel e o mesmo cuidado com o `Idempotency-Key`. A API aceita um pedido de compra esperando por par. O bot compra no preço do momento, e a fatia nova aparece marcada como **manual** no bolso e como "compra manual" na tabela. Ela conta no limite de 3 e vende no alvo como as outras.
 
@@ -81,7 +81,8 @@ No real o topo mostra uma faixa com o estado das travas: o que o bot comprou hoj
 
 - **Parar tudo:** deixa o pedido `halt` na API com a chave do painel, depois de digitar PARAR. O bot real para de comprar; as vendas continuam. No Telegram do modo real, `/parar` faz o mesmo.
 - **Retomar:** pedido `resume`, depois de digitar RETOMAR.
-- **Vender agora** (Garimpo e Maré) pede VENDER. **Comprar agora** não aparece no real: lá só a regra compra.
+- **Vender agora** (Garimpo e Maré) pede VENDER.
+- **Comprar agora** (Garimpo) pede COMPRAR e mostra quanto já foi comprado hoje contra o teto do dia. O botão de confirmar fica desligado com o parar tudo ligado, com a perda do dia no limite, com a fatia acima do teto por ordem ou quando a compra passaria do teto do dia, pelo último sinal das travas. O bot confere de novo na hora, pelas mesmas travas da compra automática, e não compra se o pedido chegar a ele mais de 2 minutos depois do clique.
 
 ## O que a tela pede à API
 

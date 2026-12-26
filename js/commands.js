@@ -29,8 +29,10 @@ export const RESUME_CONFIRM_WORD = "RETOMAR";
 export const MIN_ORDER_QUOTE = 10;
 /** Taxa por lado que o bot usa no Garimpo (0,1%). */
 export const GARIMPO_FEE_RATE = 0.001;
-/** No ao vivo, o dono digita esta palavra para confirmar. */
+/** No ao vivo, o dono digita esta palavra para confirmar a venda. */
 export const LIVE_CONFIRM_WORD = "VENDER";
+/** No ao vivo, o dono digita esta palavra para confirmar a compra. */
+export const BUY_CONFIRM_WORD = "COMPRAR";
 /** O pedido vence na API em 10 minutos; o painel espera um pouco mais. */
 export const WAIT_LIMIT_MS = 11 * 60 * 1000;
 export const WAIT_EVERY_MS = 3000;
@@ -122,7 +124,7 @@ export function estimateManualBuy(value, price, { feeRate = GARIMPO_FEE_RATE, ta
  * caixa sem dinheiro) e os avisos (preço acima de uma fatia aberta, freio de
  * notícias, trava da venda manual que a compra libera).
  */
-export function manualBuyCheck(pocket, { price = pocket?.price, value = pocket?.sliceQuote, cash = null } = {}) {
+export function manualBuyCheck(pocket, { price = pocket?.price, value = pocket?.sliceQuote, cash = null, travas = null } = {}) {
   const warnings = [];
   if (!pocket) return { ok: false, reason: "Não achei o bolso deste par.", warnings };
   const open = (pocket.slices || []).length;
@@ -134,6 +136,8 @@ export function manualBuyCheck(pocket, { price = pocket?.price, value = pocket?.
   if (cash != null && Number.isFinite(v) && v > 0 && Number(cash) + 1e-9 < v) {
     return { ok: false, reason: "O caixa comum não tem dinheiro para esta fatia.", warnings };
   }
+  const blocked = realBuyBlock(travas, v);
+  if (blocked) return { ok: false, reason: blocked, warnings };
   const prices = (pocket.slices || []).map((s) => Number(s.price)).filter((p) => Number.isFinite(p) && p > 0);
   if (prices.length) {
     const cheapest = Math.min(...prices);
@@ -143,6 +147,36 @@ export function manualBuyCheck(pocket, { price = pocket?.price, value = pocket?.
   const sold = Number(pocket.manualSellPrice);
   if (Number.isFinite(sold) && sold > 0) warnings.push({ kind: "lock", price: sold, pct: ((px - sold) / sold) * 100 });
   return { ok: true, reason: "", warnings };
+}
+
+/**
+ * No real, as travas que o bot mostrou no último sinal e que segurariam a
+ * compra: parar tudo, perda do dia, teto por ordem e teto de compras do dia.
+ * O bot confere de novo na hora; isto só evita mandar um pedido que já se sabe
+ * que vai voltar. Vazio quando nada segura (ou sem travas, no simulado).
+ */
+export function realBuyBlock(travas, value) {
+  if (!travas) return "";
+  if (travas.paused) return "As compras reais estão paradas (Parar tudo). Use Retomar antes de comprar.";
+  if (travas.lossLocked) return "A perda do dia chegou ao limite: as compras reais voltam amanhã.";
+  const v = Number(value);
+  if (!Number.isFinite(v) || v <= 0) return "";
+  if (travas.maxOrder != null && v > travas.maxOrder + 0.005) {
+    return `A fatia de ${brl(v)} passa do teto por ordem de ${brl(travas.maxOrder)}.`;
+  }
+  if (travas.maxDailyBuy != null && (travas.bought ?? 0) + v > travas.maxDailyBuy + 0.005) {
+    return `Esta compra passaria do teto de compras de hoje: já comprou ${brl(travas.bought ?? 0)} de ${brl(travas.maxDailyBuy)}.`;
+  }
+  return "";
+}
+
+/** Palavra que o dono digita no ao vivo para confirmar o pedido. */
+export function confirmWordFor(kind) {
+  return kind === GARIMPO_BUY ? BUY_CONFIRM_WORD : LIVE_CONFIRM_WORD;
+}
+
+function brl(v) {
+  return `R$ ${Number(v).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 export function sellRequestBody({ kind = GARIMPO_SELL, mode, symbol, sliceId }) {
