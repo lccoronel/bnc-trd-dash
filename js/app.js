@@ -53,6 +53,7 @@ import {
   readReadKey,
   writeReadKey,
   LIVE_CONFIRM_WORD,
+  confirmWordFor,
   GARIMPO_BUY,
   MARE_SELL,
   MIN_ORDER_QUOTE,
@@ -120,6 +121,7 @@ const els = {
   vendaChave: $("#venda-chave"),
   vendaLembrar: $("#venda-lembrar"),
   vendaPalavraCampo: $("#venda-palavra-campo"),
+  vendaPalavraRotulo: $("#venda-palavra-rotulo"),
   vendaPalavra: $("#venda-palavra"),
   vendaEstado: $("#venda-estado"),
   vendaErro: $("#venda-erro"),
@@ -1153,7 +1155,7 @@ function pocketCard(p) {
     blocks.push(
       el("div", { class: "pair-block" }, [
         el("div", { class: "pair-block-title" }, [svg("i-entry"), "Compra manual"]),
-        el("span", { class: "faint" }, `Compra agora uma fatia${p.sliceQuote != null ? ` de ${formatMoney(p.sliceQuote, q)}` : ""} no preço do momento, sem esperar a queda de ${p.triggerDropPct ?? 40}%.`),
+        el("span", { class: "faint" }, `Compra agora uma fatia${p.sliceQuote != null ? ` de ${formatMoney(p.sliceQuote, q)}` : ""} no preço do momento, sem esperar a queda de ${p.triggerDropPct ?? 40}%.${saleMode(p) === "live" ? " Com dinheiro real, pelas travas do bot." : ""}`),
         el("button", { type: "button", class: "button button-ghost button-small", "data-buy-symbol": p.symbol, title: "Pede ao bot para comprar uma fatia agora, no preço do momento" }, "Comprar agora"),
       ]),
     );
@@ -1469,6 +1471,7 @@ function openSale(symbol, sliceId) {
     ? `Depois da venda, o Garimpo só compra uma fatia nova de ${symbol} se o preço fechar o dia abaixo de ${formatQuotePrice(rebuy.below)}, pelo menos 10% abaixo do preço da venda.`
     : "Depois da venda, a próxima fatia só entra 10% abaixo do preço da venda.";
   els.vendaPalavraCampo.hidden = !needsConfirmWord(mode);
+  els.vendaPalavraRotulo.textContent = `Esta venda usa dinheiro real. Digite ${LIVE_CONFIRM_WORD} para confirmar.`;
   els.vendaPalavra.value = "";
   els.vendaConfirmar.textContent = live ? "Vender com dinheiro real" : "Vender fatia (simulado)";
   els.vendaConfirmar.disabled = state.example;
@@ -1479,10 +1482,10 @@ function openSale(symbol, sliceId) {
   els.venda.showModal();
 }
 
-/** A compra manual só existe no simulado, com fatia livre e o bot novo. */
+/** A compra manual existe no simulado e no real, com fatia livre e o bot novo. */
 function canBuyManually(pocket) {
   if (!pocket || state.legacy) return false;
-  if (saleMode(pocket) !== "dry_run") return false;
+  if (!["dry_run", "live"].includes(saleMode(pocket))) return false;
   return (pocket.slices || []).length < (pocket.maxSlices ?? 3);
 }
 
@@ -1498,21 +1501,29 @@ function openBuy(symbol) {
   const q = quoteOf(symbol);
   const caixa = currentCaixa();
   const value = pocket.sliceQuote ?? caixa?.garimpoSlice ?? null;
+  const live = mode === "live";
+  const travas = live ? travasState(state.overview?.signals) : null;
   const est = estimateManualBuy(value, pocket.price, { targetPct: pocket.targetPct ?? 100 });
-  const check = manualBuyCheck(pocket, { value, cash: caixa?.cash ?? null });
+  const check = manualBuyCheck(pocket, { value, cash: caixa?.cash ?? null, travas });
   const open = pocket.slices.length;
+  const realFacts = live && travas?.maxDailyBuy != null
+    ? [["Compras reais hoje", `${formatMoney(travas.bought ?? 0, "BRL")} de ${formatMoney(travas.maxDailyBuy, "BRL")}`]]
+    : [];
   els.vendaTitulo.textContent = `Comprar agora uma fatia · ${symbol}`;
   els.vendaResumo.replaceChildren(
     factList([
-      ["Modo", formatMode(mode)],
+      ["Modo", live ? "Dinheiro real" : formatMode(mode)],
       ["Preço agora", est ? formatQuotePrice(est.price) : "—"],
       ["Valor da fatia", value != null ? formatMoney(value, q) : "—"],
       ["Taxa (0,1%)", est ? formatMoney(est.fee, q) : "—"],
       ["Vende a (+" + (pocket.targetPct ?? 100) + "%)", est ? formatQuotePrice(est.target) : "—"],
-      ["Caixa comum depois", caixa && value != null ? formatMoney(caixa.cash - value, q) : "—"],
+      [live ? "Caixa do bot depois" : "Caixa comum depois", caixa && value != null ? formatMoney(caixa.cash - value, q) : "—"],
       ["Fatias depois", `${open + 1} de ${pocket.maxSlices ?? 3}`],
+      ...realFacts,
     ]),
-    el("p", { class: "hint" }, "É uma estimativa com o preço desta tela. O bot compra no preço do momento em que pegar o pedido (até 15 segundos depois). Simulado: nenhuma ordem vai para a Binance."),
+    el("p", { class: "hint" }, live
+      ? "É uma estimativa com o preço desta tela. O bot manda uma ordem real a mercado para a Binance no momento em que pegar o pedido (até 15 segundos depois), pelas mesmas travas da compra automática. Se o pedido chegar ao bot mais de 2 minutos depois do clique, ele não compra."
+      : "É uma estimativa com o preço desta tela. O bot compra no preço do momento em que pegar o pedido (até 15 segundos depois). Simulado: nenhuma ordem vai para a Binance."),
   );
   const notes = check.warnings.map((w) => {
     if (w.kind === "above") return `O preço está ${plainPercent(w.pct)} acima da sua fatia aberta mais barata (${formatQuotePrice(w.price)}).`;
@@ -1521,9 +1532,10 @@ function openBuy(symbol) {
   });
   els.vendaRegra.className = check.warnings.length ? "hint warn-text" : "hint";
   els.vendaRegra.textContent = notes.length ? notes.join(" ") : "A fatia conta no limite de 3 e vende no alvo como as outras.";
-  els.vendaPalavraCampo.hidden = true;
+  els.vendaPalavraCampo.hidden = !needsConfirmWord(mode);
+  els.vendaPalavraRotulo.textContent = `Esta compra usa dinheiro real. Digite ${confirmWordFor(GARIMPO_BUY)} para confirmar.`;
   els.vendaPalavra.value = "";
-  els.vendaConfirmar.textContent = "Comprar fatia (simulado)";
+  els.vendaConfirmar.textContent = live ? "Comprar com dinheiro real" : "Comprar fatia (simulado)";
   els.vendaConfirmar.disabled = state.example || !check.ok;
   els.vendaFechar.textContent = "Cancelar";
   setSaleError(state.example ? "Estes são dados de exemplo: a compra só funciona com a API de verdade." : check.ok ? "" : check.reason);
@@ -1564,6 +1576,7 @@ function openMareSale(symbol) {
   els.vendaRegra.className = "hint";
   els.vendaRegra.textContent = `Depois da venda, a Maré não compra ${symbol} de novo só porque o preço segue acima da faixa: ela espera um fechamento diário abaixo da linha de baixo${lower != null ? ` (hoje ${formatQuotePrice(lower)})` : ""} e compra no primeiro fechamento acima da linha de cima depois disso.`;
   els.vendaPalavraCampo.hidden = !needsConfirmWord(mode);
+  els.vendaPalavraRotulo.textContent = `Esta venda usa dinheiro real. Digite ${LIVE_CONFIRM_WORD} para confirmar.`;
   els.vendaPalavra.value = "";
   els.vendaConfirmar.textContent = live ? "Vender com dinheiro real" : "Vender posição (simulado)";
   els.vendaConfirmar.disabled = state.example;
@@ -1595,8 +1608,9 @@ async function confirmSale() {
     els.vendaChave.focus();
     return;
   }
-  if (needsConfirmWord(sale.mode) && els.vendaPalavra.value.trim().toUpperCase() !== LIVE_CONFIRM_WORD) {
-    setSaleError(`Digite ${LIVE_CONFIRM_WORD} para confirmar.`);
+  const word = confirmWordFor(sale.kind);
+  if (needsConfirmWord(sale.mode) && els.vendaPalavra.value.trim().toUpperCase() !== word) {
+    setSaleError(`Digite ${word} para confirmar.`);
     els.vendaPalavra.focus();
     return;
   }
@@ -1638,7 +1652,8 @@ function finishSale(sale, command) {
   const r = command.result;
   const q = quoteOf(sale.symbol);
   if (command.status === "done" && r && sale.kind === GARIMPO_BUY) {
-    els.vendaEstado.textContent = `Fatia comprada a ${formatQuotePrice(r.price)}, no valor de ${formatMoney(r.value, q)}. Ela vende no alvo de +100% como as outras.`;
+    const real = sale.mode === "live" ? " na Binance, com dinheiro real" : "";
+    els.vendaEstado.textContent = `Fatia comprada${real} a ${formatQuotePrice(r.price)}, no valor de ${formatMoney(r.value, q)}. Ela vende no alvo de +100% como as outras.`;
   } else if (command.status === "done" && r && sale.kind === MARE_SELL) {
     els.vendaEstado.textContent = `Posição vendida a ${formatQuotePrice(r.price)}, no valor de ${formatMoney(r.value, q)}, com resultado de ${formatMoney(r.pnl, q, { signed: true })}. A Maré agora espera um fechamento abaixo da faixa antes de comprar ${sale.symbol} de novo.`;
   } else if (command.status === "done" && r) {
