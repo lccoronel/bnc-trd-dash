@@ -1,7 +1,8 @@
 /**
  * Pedidos do painel para o bot: vender agora uma fatia aberta do Garimpo
  * (garimpo_sell), comprar agora uma fatia nova do Garimpo (garimpo_buy) ou
- * vender a posição aberta da Maré num par (mare_sell). O painel deixa o pedido na API; o bot pergunta à API a cada 15 s,
+ * vender a posição aberta da Maré num par (mare_sell), ou comprar e vender no
+ * Farol (farol_buy, farol_sell). O painel deixa o pedido na API; o bot pergunta à API a cada 15 s,
  * pega o pedido, compra ou vende no preço daquele momento e responde.
  *
  *   POST /api/v1/commands        (chave do painel; Idempotency-Key = id do pedido)
@@ -16,6 +17,9 @@ export const COMMANDS_PATH = "/api/v1/commands";
 export const GARIMPO_SELL = "garimpo_sell";
 export const GARIMPO_BUY = "garimpo_buy";
 export const MARE_SELL = "mare_sell";
+/** Comprar e vender no Farol: uma compra por moeda, então o pedido não tem fatia nem valor. */
+export const FAROL_BUY = "farol_buy";
+export const FAROL_SELL = "farol_sell";
 export const ORDER_SIZE = "order_size";
 /** Parar tudo e retomar do modo real. */
 export const HALT = "halt";
@@ -155,14 +159,14 @@ export function manualBuyCheck(pocket, { price = pocket?.price, value = pocket?.
  * O bot confere de novo na hora; isto só evita mandar um pedido que já se sabe
  * que vai voltar. Vazio quando nada segura (ou sem travas, no simulado).
  */
-export function realBuyBlock(travas, value) {
+export function realBuyBlock(travas, value, what = "A fatia") {
   if (!travas) return "";
   if (travas.paused) return "As compras reais estão paradas (Parar tudo). Use Retomar antes de comprar.";
   if (travas.lossLocked) return "A perda do dia chegou ao limite: as compras reais voltam amanhã.";
   const v = Number(value);
   if (!Number.isFinite(v) || v <= 0) return "";
   if (travas.maxOrder != null && v > travas.maxOrder + 0.005) {
-    return `A fatia de ${brl(v)} passa do teto por ordem de ${brl(travas.maxOrder)}.`;
+    return `${what} de ${brl(v)} passa do teto por ordem de ${brl(travas.maxOrder)}.`;
   }
   if (travas.maxDailyBuy != null && (travas.bought ?? 0) + v > travas.maxDailyBuy + 0.005) {
     return `Esta compra passaria do teto de compras de hoje: já comprou ${brl(travas.bought ?? 0)} de ${brl(travas.maxDailyBuy)}.`;
@@ -172,7 +176,7 @@ export function realBuyBlock(travas, value) {
 
 /** Palavra que o dono digita no ao vivo para confirmar o pedido. */
 export function confirmWordFor(kind) {
-  return kind === GARIMPO_BUY ? BUY_CONFIRM_WORD : LIVE_CONFIRM_WORD;
+  return kind === GARIMPO_BUY || kind === FAROL_BUY ? BUY_CONFIRM_WORD : LIVE_CONFIRM_WORD;
 }
 
 function brl(v) {
@@ -182,6 +186,7 @@ function brl(v) {
 export function sellRequestBody({ kind = GARIMPO_SELL, mode, symbol, sliceId }) {
   if (kind === MARE_SELL) return { kind: MARE_SELL, mode, symbol, confirm: true };
   if (kind === GARIMPO_BUY) return { kind: GARIMPO_BUY, mode, symbol, confirm: true };
+  if (kind === FAROL_BUY || kind === FAROL_SELL) return { kind, mode, symbol, confirm: true };
   return { kind: GARIMPO_SELL, mode, symbol, slice_id: sliceId, confirm: true };
 }
 
@@ -385,6 +390,10 @@ function defaultSleep(ms, signal) {
   });
 }
 
+function isBuy(command) {
+  return command.kind === GARIMPO_BUY || command.kind === FAROL_BUY;
+}
+
 /** Frase para o dono sobre onde o pedido está. */
 export function commandStatusText(command) {
   if (command?.kind === HALT || command?.kind === RESUME) {
@@ -408,17 +417,19 @@ export function commandStatusText(command) {
     case "pending":
       return "Pedido na API. O bot pergunta a cada 15 segundos.";
     case "running":
-      if (command.kind === GARIMPO_BUY) return "O bot pegou o pedido e está comprando.";
+      if (isBuy(command)) return "O bot pegou o pedido e está comprando.";
       return command.kind === ORDER_SIZE ? "O bot pegou o pedido e está trocando o valor." : "O bot pegou o pedido e está vendendo.";
     case "done":
+      if (command.kind === FAROL_BUY) return "Compra feita.";
+      if (command.kind === FAROL_SELL) return "Compra do Farol vendida.";
       if (command.kind === GARIMPO_BUY) return "Fatia comprada.";
       return command.kind === ORDER_SIZE ? "Valor trocado." : command.kind === MARE_SELL ? "Posição vendida." : "Fatia vendida.";
     case "failed":
       if (command.kind === ORDER_SIZE) return command.result?.detail ? `O bot não trocou o valor: ${command.result.detail}.` : "O bot não trocou o valor.";
-      if (command.kind === GARIMPO_BUY) return command.result?.detail ? `O bot não comprou: ${command.result.detail}.` : "O bot não comprou.";
+      if (isBuy(command)) return command.result?.detail ? `O bot não comprou: ${command.result.detail}.` : "O bot não comprou.";
       return command.result?.detail ? `O bot não vendeu: ${command.result.detail}.` : "O bot não vendeu.";
     case "expired":
-      if (command.kind === GARIMPO_BUY) return "O bot não pegou o pedido em 10 minutos, então nada foi comprado. Confira se o bot está no ar.";
+      if (isBuy(command)) return "O bot não pegou o pedido em 10 minutos, então nada foi comprado. Confira se o bot está no ar.";
       return command.kind === ORDER_SIZE
         ? "O bot não pegou o pedido em 10 minutos, então o valor não mudou. Confira se o bot está no ar."
         : "O bot não pegou o pedido em 10 minutos, então nada foi vendido. Confira se o bot está no ar.";

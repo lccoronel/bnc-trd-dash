@@ -66,7 +66,7 @@
       <section class="section" aria-labelledby="titulo-caixa" id="secao-caixa" hidden>
         <div class="section-head">
           <h2 id="titulo-caixa">Caixa comum</h2>
-          <p class="hint">O dinheiro que a Maré e o Garimpo dividem. Cada compra sai daqui com valor fixo e cada venda volta para cá. Sem dinheiro para a compra, ela é pulada e o motivo aparece aqui.</p>
+          <p class="hint">O dinheiro que a Maré, o Garimpo e o Farol dividem. Cada compra sai daqui com valor fixo e cada venda volta para cá. Sem dinheiro para a compra, ela é pulada e o motivo aparece aqui.</p>
         </div>
         <div class="kpis module-kpis" id="caixa-resumo" aria-label="Caixa comum"></div>
         <p class="hint" id="caixa-nota"></p>
@@ -103,6 +103,25 @@
           <p class="hint">O que o bot mandou: quedas desde a venda e altas das fatias do Garimpo, a Maré perto da linha de compra e o resumo da manhã, com a visão da IA local. Mais novos primeiro.</p>
         </div>
         <div id="garimpo-avisos"></div>
+      </section>
+
+      <section class="section" aria-labelledby="titulo-farol" id="secao-farol" hidden>
+        <div class="section-head">
+          <h2 id="titulo-farol">Farol</h2>
+          <p class="hint" id="farol-dica"></p>
+        </div>
+        <div class="kpis module-kpis" id="farol-resumo" aria-label="Resumo do Farol"></div>
+        <div class="pairs" id="farol-moedas"></div>
+        <div class="section-head sub">
+          <h3>Compras e vendas do Farol</h3>
+          <p class="hint">Mais novas primeiro. O resultado já desconta as taxas.</p>
+        </div>
+        <div id="farol-transacoes"></div>
+        <div class="section-head sub">
+          <h3>Avisos do Farol no Telegram</h3>
+          <p class="hint">Altas da compra aberta, quedas desde o pico, vendas no alvo e no stop e o resumo da manhã, com a visão da IA local.</p>
+        </div>
+        <div id="farol-avisos"></div>
       </section>
 
       <section class="section card" aria-labelledby="titulo-grafico" id="secao-grafico">

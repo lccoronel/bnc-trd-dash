@@ -135,8 +135,8 @@ h3 { margin: 0; font-size: 0.92rem; font-weight: 700; color: var(--muted); }
 .kpi-label .icon { width: 15px; height: 15px; }
 .kpi-value { font-family: var(--mono); font-size: 1.45rem; font-weight: 500; letter-spacing: -0.02em; }
 .kpi-detail { color: var(--muted); font-size: 0.83rem; }
-.kpi-split { display: flex; flex-wrap: nowrap; gap: 5px; margin-top: 3px; min-width: 0; }
-.kpi-split .chip { font-size: 0.68rem; padding: 2px 7px; flex: 0 1 auto; min-width: 0; }
+.kpi-split { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 3px; min-width: 0; }
+.kpi-split .chip { font-size: 0.68rem; padding: 2px 7px; flex: 0 1 auto; max-width: 100%; min-width: 0; }
 .kpi-split .chip-text { overflow: hidden; text-overflow: ellipsis; }
 .kpi-split .chip-initial { color: var(--accent); font-weight: 800; }
 .kpi { min-width: 0; grid-template-columns: minmax(0, 1fr); }
@@ -272,7 +272,9 @@ details.card > summary { cursor: pointer; font-weight: 800; }
 table.tx { min-width: 860px; }
 .tx .chip-side { font-size: 0.7rem; padding: 2px 8px; }
 .tx tr.tx-open td { background: color-mix(in srgb, var(--accent) 5%, transparent); }
-#mare-transacoes, #garimpo-transacoes { margin-top: 4px; }
+#mare-transacoes, #garimpo-transacoes, #farol-transacoes { margin-top: 4px; }
+#farol-moedas { margin-top: 14px; }
+.tx td .chip-side.chip-warn { margin-left: 8px; }
 .pair-block-title .chip.right { font-family: inherit; font-size: 0.68rem; padding: 2px 8px; }
 .pair-block > .button-small { margin-top: 6px; }
 .kpi-detail .button-small { margin-top: 4px; }

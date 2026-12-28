@@ -26,7 +26,7 @@ export const LIVE_ENDPOINTS = {
   timeline: "/api/v1/timeline",
 };
 
-export const SIGNAL_KINDS = ["regime", "news_brake", "cdi", "garimpo", "mare", "caixa", "garimpo_aviso"];
+export const SIGNAL_KINDS = ["regime", "news_brake", "cdi", "garimpo", "mare", "caixa", "garimpo_aviso", "farol", "farol_aviso"];
 /** O Garimpo fica fora da linha do tempo padrão da API; o painel pede à parte. */
 export const GARIMPO_KIND = "garimpo";
 export const CAIXA_KIND = "caixa";
@@ -643,7 +643,7 @@ export function accountState(a) {
 }
 
 /**
- * Caixa comum que a Maré e o Garimpo dividem, do último sinal `caixa`. Nulo
+ * Caixa comum que a Maré, o Garimpo e o Farol dividem, do último sinal `caixa`. Nulo
  * quando o bot não manda o caixa (caixa comum desligado ou bot antigo).
  */
 export function caixaState(signals) {
@@ -674,6 +674,8 @@ export function caixaState(signals) {
     invested: num(d.invested_quote) ?? holds.reduce((s, h) => s + h.cost, 0),
     mareInvested: num(d.mare_invested_quote) ?? 0,
     garimpoInvested: num(d.garimpo_invested_quote) ?? 0,
+    // Nulo no bot sem o Farol.
+    farolInvested: num(d.farol_invested_quote),
     realized: num(d.realized_pnl_quote) ?? 0,
     cdi: num(d.cdi_total_quote) ?? 0,
     mareOrder: num(d.mare_order_quote),
@@ -690,6 +692,7 @@ export function caixaState(signals) {
     holds,
     mareCount: holds.filter((h) => h.module === "mare").length,
     garimpoCount: holds.filter((h) => h.module === "garimpo").length,
+    farolCount: holds.filter((h) => h.module === "farol").length,
   };
 }
 
@@ -795,8 +798,9 @@ export function garimpoTrades(items) {
  * - Trades fechados: trades da Maré + fatias vendidas do Garimpo.
  * - Posições abertas: posições da Maré + fatias abertas do Garimpo, com o resultado aberto a preço de hoje.
  * - Última atividade: a mais recente entre a Maré e as compras e vendas do Garimpo.
+ * - O Farol (`farol`, de farolCoins, e `farolTrades`) entra igual ao Garimpo: cada compra vendida é um trade.
  */
-export function topSummary({ mare = {}, pockets = [], garimpoTrades: gTrades = [], quote = "BRL", now = new Date() } = {}) {
+export function topSummary({ mare = {}, pockets = [], garimpoTrades: gTrades = [], farol = [], farolTrades: fTrades = [], quote = "BRL", now = new Date() } = {}) {
   const mine = (pockets || []).filter((p) => (quoteOf(p.symbol) || "BRL") === quote);
   const has = mine.length > 0;
   const today = brasiliaDayKey(now);
@@ -831,6 +835,23 @@ export function topSummary({ mare = {}, pockets = [], garimpoTrades: gTrades = [
     }
   }
 
+  const coins = (farol || []).filter((c) => (quoteOf(c.symbol) || "BRL") === quote);
+  const fSells = (fTrades || []).filter((t) => t.side === "sell" && (quoteOf(t.symbol) || "BRL") === quote);
+  const fMonthSells = fSells.filter((t) => String(t.day || "").startsWith(month));
+  const fTodaySells = fSells.filter((t) => t.day === today);
+  const net = (list) => list.reduce((s, t) => s + (t.pnl || 0), 0);
+  const openCoins = coins.filter((c) => c.position);
+  const pricedCoins = openCoins.filter((c) => c.pnl != null);
+  const f = {
+    realized: coins.reduce((s, c) => s + (c.realized || 0), 0),
+    closed: coins.reduce((s, c) => s + (c.closed || 0), 0),
+    open: openCoins.length,
+    openPnl: pricedCoins.reduce((s, c) => s + c.pnl, 0),
+    priced: pricedCoins.length,
+    month: net(fMonthSells),
+    today: net(fTodaySells),
+  };
+
   const m = {
     net: mare.net || 0,
     closed: mare.closed || 0,
@@ -842,11 +863,13 @@ export function topSummary({ mare = {}, pockets = [], garimpoTrades: gTrades = [
     priced: mare.priced || 0,
   };
 
-  // Acerto só quando o histórico do Garimpo traz todas as vendas; senão não dá para contar.
-  const closed = m.closed + g.closed;
+  // Acerto só quando o histórico do Garimpo e do Farol traz todas as vendas; senão não dá para contar.
+  const closed = m.closed + g.closed + f.closed;
   let winPct = null;
-  if (closed && (!has || sells.length === g.closed)) {
-    winPct = ((m.winning + sells.filter((t) => (t.pnl || 0) > 0).length) / closed) * 100;
+  // Uma venda do Farol que sai em partes conta mais de uma venda e um só fechamento.
+  const fComplete = fSells.length === f.closed;
+  if (closed && (!has || sells.length === g.closed) && fComplete) {
+    winPct = ((m.winning + [...sells, ...fSells].filter((t) => (t.pnl || 0) > 0).length) / closed) * 100;
   }
 
   const valid = (d) => d instanceof Date && !Number.isNaN(d.getTime());
@@ -856,9 +879,11 @@ export function topSummary({ mare = {}, pockets = [], garimpoTrades: gTrades = [
   };
   const lastMare = newest([mare.lastEventAt]);
   const lastGarimpo = newest((gTrades || []).map((t) => t.at));
-  const last = newest([lastMare, lastGarimpo]);
+  const lastFarol = newest((fTrades || []).map((t) => t.at));
+  const last = newest([lastMare, lastGarimpo, lastFarol]);
 
   // Números de cada módulo sozinho, para os cards de resumo de cada seção.
+  const fWins = fSells.filter((t) => (t.pnl || 0) > 0).length;
   const gWins = sells.filter((t) => (t.pnl || 0) > 0).length;
   const modules = {
     mare: {
@@ -880,27 +905,42 @@ export function topSummary({ mare = {}, pockets = [], garimpoTrades: gTrades = [
       open: { count: g.open, pnl: g.openPnl, priced: g.priced },
       last: lastGarimpo,
     },
+    farol: {
+      month: { net: f.month, closed: fMonthSells.length },
+      today: { net: f.today, closed: fTodaySells.length },
+      trades: {
+        count: f.closed,
+        winning: fComplete ? fWins : null,
+        losing: fComplete ? f.closed - fWins : null,
+        winPct: f.closed && fComplete ? (fWins / f.closed) * 100 : null,
+      },
+      open: { count: f.open, pnl: f.openPnl, priced: f.priced },
+      last: lastFarol,
+    },
   };
 
   return {
     hasGarimpo: has,
+    hasFarol: coins.length > 0,
     modules,
-    closed: { net: m.net + g.realized, mare: m.net, garimpo: g.realized },
+    closed: { net: m.net + g.realized + f.realized, mare: m.net, garimpo: g.realized, farol: f.realized },
     month: {
       key: month,
-      net: mareMonth.net + gMonth,
+      net: mareMonth.net + gMonth + f.month,
       mare: mareMonth.net,
       garimpo: gMonth,
-      gains: mareMonth.gains + sellsMonth.reduce((s, t) => s + Math.max(t.pnl || 0, 0), 0),
-      losses: mareMonth.losses + sellsMonth.reduce((s, t) => s + Math.max(-(t.pnl || 0), 0), 0),
-      closed: mareMonth.closed + sellsMonth.length,
+      farol: f.month,
+      gains: mareMonth.gains + [...sellsMonth, ...fMonthSells].reduce((s, t) => s + Math.max(t.pnl || 0, 0), 0),
+      losses: mareMonth.losses + [...sellsMonth, ...fMonthSells].reduce((s, t) => s + Math.max(-(t.pnl || 0), 0), 0),
+      closed: mareMonth.closed + sellsMonth.length + fMonthSells.length,
     },
-    today: { net: m.todayNet + g.todayNet, closed: m.todayClosed + g.todayClosed, mare: m.todayNet, garimpo: g.todayNet },
-    trades: { count: closed, mare: m.closed, garimpo: g.closed, winPct },
-    open: { count: m.open + g.open, mare: m.open, garimpo: g.open, pnl: m.openPnl + g.openPnl, priced: m.priced + g.priced },
+    today: { net: m.todayNet + g.todayNet + f.today, closed: m.todayClosed + g.todayClosed + fTodaySells.length, mare: m.todayNet, garimpo: g.todayNet, farol: f.today },
+    trades: { count: closed, mare: m.closed, garimpo: g.closed, farol: f.closed, winPct },
+    open: { count: m.open + g.open + f.open, mare: m.open, garimpo: g.open, farol: f.open, pnl: m.openPnl + g.openPnl + f.openPnl, priced: m.priced + g.priced + f.priced },
     last,
     lastMare,
     lastGarimpo,
+    lastFarol,
   };
 }
 
@@ -912,6 +952,7 @@ const AVISO_TYPES = {
   resumo: "Resumo da manhã",
   botao: "Botão",
   mare_perto: "Maré perto",
+  stop: "Stop",
 };
 
 const AVISO_DELIVERED = {
@@ -924,14 +965,14 @@ const AVISO_DELIVERED = {
 /**
  * Avisos que o bot mandou (sinal `garimpo_aviso`: os do Garimpo e o da Maré
  * perto da linha de compra, tipo `mare_perto`), do mais novo
- * para o mais antigo. O título é a primeira linha do texto da mensagem.
+ * para o mais antigo. Com `kind` farol_aviso, os do Farol. O título é a primeira linha do texto da mensagem.
  */
-export function avisoRows(items) {
+export function avisoRows(items, kind = AVISO_KIND) {
   const rows = [];
   const seen = new Set();
   for (const item of items || []) {
-    const signal = item?.signal || (item?.kind === AVISO_KIND ? item : null);
-    if (!signal || signal.kind !== AVISO_KIND || seen.has(signal.id)) continue;
+    const signal = item?.signal || (item?.kind === kind ? item : null);
+    if (!signal || signal.kind !== kind || seen.has(signal.id)) continue;
     seen.add(signal.id);
     const d = signal.data || {};
     const type = text(d.type).toLowerCase();
@@ -948,6 +989,7 @@ export function avisoRows(items) {
       price: num(d.price),
       change: num(d.change_pct),
       pnl: num(d.pnl_quote),
+      downtrend: d.downtrend === true,
       aiView: text(d.ai_view).toLowerCase(),
       aiReason: text(d.ai_reason),
       aiStatus: text(d.ai_status).toLowerCase(),

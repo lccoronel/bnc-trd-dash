@@ -43,6 +43,7 @@ import {
   signalsFor,
   unrealized,
 } from "./live.js";
+import { FAROL_AVISO_KIND, FAROL_KIND, farolBuyCheck, farolCoins, farolMoney, farolSale, farolTrades, netPrice } from "./farol.js";
 import { sampleCandles, sampleLive } from "./sample-live.js";
 import {
   HALT,
@@ -54,6 +55,8 @@ import {
   writeReadKey,
   LIVE_CONFIRM_WORD,
   confirmWordFor,
+  FAROL_BUY,
+  FAROL_SELL,
   GARIMPO_BUY,
   MARE_SELL,
   MIN_ORDER_QUOTE,
@@ -132,6 +135,12 @@ const els = {
   caixaResumo: $("#caixa-resumo"),
   caixaNota: $("#caixa-nota"),
   garimpoDica: $("#garimpo-dica"),
+  secaoFarol: $("#secao-farol"),
+  farolDica: $("#farol-dica"),
+  farolResumo: $("#farol-resumo"),
+  farolMoedas: $("#farol-moedas"),
+  farolTransacoes: $("#farol-transacoes"),
+  farolAvisos: $("#farol-avisos"),
   valor: $("#valor-compra"),
   valorTitulo: $("#valor-titulo"),
   valorResumo: $("#valor-resumo"),
@@ -173,6 +182,8 @@ const state = {
   timeline: [],
   garimpoTimeline: [], // sinais do Garimpo: a API só manda quando pedido com kinds=garimpo
   avisoTimeline: [], // avisos do Garimpo no Telegram: a API só manda quando pedido com kinds=garimpo_aviso
+  farolTimeline: [], // sinais do Farol: pedidos com kinds=farol
+  farolAvisoTimeline: [], // avisos do Farol: pedidos com kinds=farol_aviso
   cursor: { before: null, beforeId: "", done: true },
   freshIds: new Set(),
   error: null,
@@ -219,6 +230,12 @@ function boot() {
     if (buy) return openBuy(buy.dataset.buySymbol);
     const button = event.target.closest("button[data-sell-slice]");
     if (button) openSale(button.dataset.sellSymbol, button.dataset.sellSlice);
+  });
+  els.farolMoedas.addEventListener("click", (event) => {
+    const buy = event.target.closest("button[data-farol-buy]");
+    if (buy) return openFarolBuy(buy.dataset.farolBuy);
+    const sell = event.target.closest("button[data-farol-sell]");
+    if (sell) openFarolSale(sell.dataset.farolSell);
   });
   els.vendaConfirmar.addEventListener("click", confirmSale);
   els.travasConfirmar.addEventListener("click", confirmHalt);
@@ -372,6 +389,8 @@ function resetData() {
   state.timeline = [];
   state.garimpoTimeline = [];
   state.avisoTimeline = [];
+  state.farolTimeline = [];
+  state.farolAvisoTimeline = [];
   state.cursor = { before: null, beforeId: "", done: true };
   state.freshIds.clear();
   state.error = null;
@@ -439,7 +458,10 @@ function loadExample() {
   const sample = sampleLive(new Date());
   state.overview = { ...normalizeOverview(sample.overview), example: true };
   const items = sample.timeline.items.map(normalizeTimelineItem).filter(Boolean);
-  state.timeline = items.filter((i) => i.kind !== GARIMPO_KIND && i.kind !== AVISO_KIND);
+  const apart = [GARIMPO_KIND, AVISO_KIND, FAROL_KIND, FAROL_AVISO_KIND];
+  state.timeline = items.filter((i) => !apart.includes(i.kind));
+  state.farolTimeline = items.filter((i) => i.kind === FAROL_KIND);
+  state.farolAvisoTimeline = items.filter((i) => i.kind === FAROL_AVISO_KIND);
   state.garimpoTimeline = items.filter((i) => i.kind === GARIMPO_KIND);
   state.avisoTimeline = items.filter((i) => i.kind === AVISO_KIND);
   state.cursor = { before: null, beforeId: "", done: true };
@@ -468,6 +490,41 @@ async function loadLive(signal) {
   state.freshIds = first ? new Set() : new Set(state.timeline.filter((i) => !previousIds.has(i.id)).map((i) => i.id));
   if (!state.legacy) await loadGarimpo(signal);
   if (!state.legacy) await loadAvisos(signal);
+  if (!state.legacy) await loadFarol(signal);
+}
+
+/** Até quantas páginas do histórico do Farol a primeira carga busca. */
+const FAROL_PAGES = 3;
+
+/**
+ * Livros e avisos do Farol, à parte da linha do tempo principal. Se a API ainda
+ * não conhece os kinds, o painel segue sem o histórico.
+ */
+async function loadFarol(signal) {
+  if (!state.overview.signals.some((s) => s.kind === FAROL_KIND) && !state.farolTimeline.length) return;
+  const page = (kind, opts) => fetchTimeline(state.apiBaseUrl, { readKey: readReadKey(), mode: state.overview.mode, kinds: [kind], signal, ...opts });
+  const update = async (key, kind, pages) => {
+    const after = newestTime(state[key]);
+    if (after) {
+      state[key] = mergeTimeline(state[key], (await page(kind, { after, limit: 200 })).items, 5000);
+      return;
+    }
+    let before = null;
+    let beforeId = "";
+    for (let i = 0; i < pages; i++) {
+      const got = await page(kind, { before, beforeId, limit: 1000 });
+      state[key] = mergeTimeline(state[key], got.items, 5000);
+      if (!got.nextBefore) return;
+      before = got.nextBefore;
+      beforeId = got.nextBeforeId;
+    }
+  };
+  try {
+    await update("farolTimeline", FAROL_KIND, FAROL_PAGES);
+    await update("farolAvisoTimeline", FAROL_AVISO_KIND, 1);
+  } catch (error) {
+    if (error?.name === "AbortError") throw error;
+  }
 }
 
 /**
@@ -552,6 +609,8 @@ function isActive(symbol) {
 
 async function loadDaily(signal) {
   const pairs = pairList().filter((p) => isActive(p.symbol) || p.position);
+  // O lucro do Farol usa o preço de agora mesmo se a moeda ainda não está nos pares da visão geral.
+  for (const c of currentFarol()) if (!pairs.some((p) => p.symbol === c.symbol && p.market === "spot")) pairs.push({ symbol: c.symbol, market: "spot" });
   await Promise.all(
     pairs.map(async (p) => {
       const key = `${p.symbol}|${p.market}`;
@@ -568,6 +627,7 @@ async function loadDaily(signal) {
   renderPairs();
   renderKpis();
   renderGarimpo();
+  renderFarol();
 }
 
 function dailyFor(pair) {
@@ -601,6 +661,7 @@ function renderAll() {
   renderCaixa();
   renderPairs();
   renderGarimpo();
+  renderFarol();
   renderChartTabs();
   renderPerformance();
   renderTimeline();
@@ -714,7 +775,7 @@ function openHalt(kind) {
   const halt = kind === HALT;
   els.travasTitulo.textContent = halt ? "Parar todas as compras reais" : "Retomar as compras reais";
   els.travasResumo.textContent = halt
-    ? "O bot real para de comprar na hora em que pegar o pedido (até 15 segundos). As vendas continuam: alvo do Garimpo, faixa e stop da Maré. Para voltar, use Retomar."
+    ? "O bot real para de comprar na hora em que pegar o pedido (até 15 segundos). As vendas continuam: alvo do Garimpo, faixa e stop da Maré, alvo e stop do Farol. Para voltar, use Retomar."
     : "As compras reais voltam a valer, dentro dos tetos por ordem e por dia. Confira antes se o motivo da parada já foi resolvido.";
   els.travasPalavraRotulo.textContent = `Digite ${halt ? HALT_CONFIRM_WORD : RESUME_CONFIRM_WORD} para confirmar.`;
   els.travasPalavra.value = "";
@@ -825,6 +886,8 @@ function renderKpis() {
     mare: { net: t.net, closed: t.closed, winning: t.winning, daily: ov.daily, todayNet: ov.today.net, todayClosed: ov.today.closed, open: open.length, openPnl, priced, lastEventAt: ov.lastEventAt },
     pockets,
     garimpoTrades: garimpoTrades(state.garimpoTimeline),
+    farol: state.legacy ? [] : farolCoins(ov.signals, garimpoPrices()),
+    farolTrades: farolTrades(state.farolTimeline),
     quote: q,
   });
 
@@ -834,7 +897,7 @@ function renderKpis() {
   renderModuleKpis(sum, q, monthName);
   const monthTitle = `Trades fechados de ${monthName}, do dia 1 até agora (horário de Brasília). Desde o começo: ${formatMoney(sum.closed.net, q, { signed: true })}.`;
 
-  if (!sum.hasGarimpo) {
+  if (!sum.hasGarimpo && !sum.hasFarol) {
     els.kpis.replaceChildren(
       kpi("i-wave", monthName, formatMoney(mo.net, q, { signed: true }), tone(mo.net), mo.closed ? `${formatMoney(mo.gains, q)} ganhos · ${formatMoney(mo.losses, q)} perdas` : `Nenhum trade fechado em ${monthName}`, null, "", monthTitle),
       kpi("i-clock", "Hoje", formatMoney(ov.today.net, q, { signed: true }), tone(ov.today.net), ov.today.closed ? `${formatCount(ov.today.closed)} trades fechados hoje` : "Nenhum trade fechado hoje"),
@@ -845,7 +908,7 @@ function renderKpis() {
     return;
   }
 
-  // Maré e Garimpo juntos. A linha de baixo de cada card diz quanto vem de cada um.
+  // Os módulos juntos. A linha de baixo de cada card diz quanto vem de cada um.
   const money = (v) => formatMoney(v, q, { signed: true });
   const d = sum.today;
   const tr = sum.trades;
@@ -856,17 +919,19 @@ function renderKpis() {
     : op.priced
       ? el("span", { class: `chip chip-win ${op.pnl > 0 ? "chip-up" : op.pnl < 0 ? "chip-down" : ""}`, title: "Quanto ganharia ou perderia vendendo tudo o que está aberto pelo preço de hoje" }, `${op.pnl > 0 ? "ganhando" : op.pnl < 0 ? "perdendo" : "empatado"} ${formatMoney(Math.abs(op.pnl), q)}`)
       : el("span", { class: "chip chip-win", title: "Buscando o preço de hoje" }, "buscando preço");
+  // Uma etiqueta por módulo que o bot tem.
+  const split = (make) => el("span", { class: "kpi-split" }, [make("Maré", "mare"), sum.hasGarimpo ? make("Garimpo", "garimpo") : null, sum.hasFarol ? make("Farol", "farol") : null]);
   els.kpis.replaceChildren(
-    kpi("i-wave", monthName, money(mo.net), tone(mo.net), el("span", { class: "kpi-split" }, [moduleChip("Maré", mo.mare, money), moduleChip("Garimpo", mo.garimpo, money)]), null, "", `${monthTitle} Maré: trades fechados. Garimpo: fatias vendidas no mês, sem o CDI do caixa.`),
-    kpi("i-clock", "Hoje", money(d.net), tone(d.net), el("span", { class: "kpi-split" }, [moduleChip("Maré", d.mare, money), moduleChip("Garimpo", d.garimpo, money)]), null, "", "Trades da Maré fechados hoje e fatias do Garimpo vendidas hoje (horário de Brasília)."),
-    kpi("i-check", "Trades fechados", [formatCount(tr.count), winChip(tr.winPct)], "with-chip", el("span", { class: "kpi-split" }, [countChip("Maré", tr.mare), countChip("Garimpo", tr.garimpo)]), null, "", "No Garimpo, cada fatia vendida conta como um trade fechado. O acerto conta os trades e as vendas que fecharam no lucro."),
-    kpi("i-entry", "Posições abertas", [formatCount(op.count), openChip], "with-chip", el("span", { class: "kpi-split" }, [countChip("Maré", op.mare, "posição aberta", "posições abertas"), countChip("Garimpo", op.garimpo, "fatia aberta", "fatias abertas")]), null, "", "No Garimpo, cada fatia comprada conta como uma posição. O resultado aberto usa o preço de hoje."),
-    kpi("i-pulse", "Última atividade", sum.last ? formatAgo(sum.last) : "—", "", el("span", { class: "kpi-split" }, [whenChip("Maré", sum.lastMare), whenChip("Garimpo", sum.lastGarimpo)]), null, "", "O número grande é a mais recente das duas. Maré: última ordem ou trade. Garimpo: última compra ou venda de fatia."),
+    kpi("i-wave", monthName, money(mo.net), tone(mo.net), split((name, k) => moduleChip(name, mo[k], money)), null, "", `${monthTitle} Maré: trades fechados. Garimpo e Farol: vendas do mês, sem o CDI do caixa.`),
+    kpi("i-clock", "Hoje", money(d.net), tone(d.net), split((name, k) => moduleChip(name, d[k], money)), null, "", "Trades da Maré fechados hoje e vendas do Garimpo e do Farol de hoje (horário de Brasília)."),
+    kpi("i-check", "Trades fechados", [formatCount(tr.count), winChip(tr.winPct)], "with-chip", split((name, k) => countChip(name, tr[k])), null, "", "No Garimpo e no Farol, cada compra vendida conta como um trade fechado. O acerto conta os trades e as vendas que fecharam no lucro."),
+    kpi("i-entry", "Posições abertas", [formatCount(op.count), openChip], "with-chip", split((name, k) => (k === "garimpo" ? countChip(name, op[k], "fatia aberta", "fatias abertas") : countChip(name, op[k], "posição aberta", "posições abertas"))), null, "", "No Garimpo, cada fatia comprada conta como uma posição. O resultado aberto usa o preço de hoje."),
+    kpi("i-pulse", "Última atividade", sum.last ? formatAgo(sum.last) : "—", "", split((name, k) => whenChip(name, { mare: sum.lastMare, garimpo: sum.lastGarimpo, farol: sum.lastFarol }[k])), null, "", "O número grande é a mais recente de todas. Maré: última ordem ou trade. Garimpo e Farol: última compra ou venda."),
   );
 }
 
 /** Etiqueta com o total de um módulo: verde se positivo, vermelha se negativo, neutra no zero. */
-// "M" para a Maré e "G" para o Garimpo; o nome inteiro fica no texto de passar o mouse.
+// "M" para a Maré, "G" para o Garimpo e "F" para o Farol; o nome inteiro fica no texto de passar o mouse.
 function moduleChip(name, value, money) {
   const cls = value > 0 ? "chip-up" : value < 0 ? "chip-down" : "";
   return el("span", { class: `chip ${cls}`, title: `${name} ${money(value)}` }, el("span", { class: "chip-text" }, [el("span", { class: "chip-initial" }, name[0]), ` ${money(value)}`]));
@@ -1092,7 +1157,7 @@ const AVISO_HEAD = ["Quando", "Par", "Tipo", "Aviso", "Visão da IA", "Entrega"]
 const AI_TONE = { comprar: "chip-up", vender: "chip-down", esperar: "chip-flat", segurar: "chip-flat" };
 
 /** Avisos do Garimpo e da Maré, do mais novo para o mais antigo, com a visão da IA. */
-function avisoTable(rows) {
+function avisoTable(rows, empty = "Nenhum aviso ainda. O bot avisa quando a moeda passa de um nível de queda desde a venda ou de alta da fatia, e quando chega perto da linha de compra da Maré.") {
   const head = el("thead", {}, el("tr", {}, AVISO_HEAD.map((h) => el("th", { scope: "col" }, h))));
   const body = rows.map((r) => {
     const ai = r.aiView
@@ -1102,12 +1167,12 @@ function avisoTable(rows) {
       el("td", { class: "mono" }, r.at ? formatWhen(r.at) : "—"),
       el("td", {}, r.symbol),
       el("td", {}, el("span", { class: "chip chip-accent" }, r.typeLabel)),
-      el("td", {}, r.title),
+      el("td", {}, [r.title, r.downtrend ? el("span", { class: "chip chip-side chip-warn", title: "O dia anterior fechou abaixo da média longa do Farol" }, "tendência de baixa") : ""]),
       el("td", {}, ai),
       el("td", { class: "faint" }, r.delivered),
     ]);
   });
-  if (!body.length) body.push(el("tr", {}, el("td", { colspan: String(AVISO_HEAD.length), class: "faint" }, "Nenhum aviso ainda. O bot avisa quando a moeda passa de um nível de queda desde a venda ou de alta da fatia, e quando chega perto da linha de compra da Maré.")));
+  if (!body.length) body.push(el("tr", {}, el("td", { colspan: String(AVISO_HEAD.length), class: "faint" }, empty)));
   return el("div", { class: "table-wrap tx-wrap" }, el("table", { class: "trades tx" }, [head, el("tbody", {}, body)]));
 }
 
@@ -1169,6 +1234,121 @@ function pocketCard(p) {
     ]),
   );
   return el("article", { class: "pair pocket", "data-symbol": p.symbol }, [head, el("div", { class: "pair-chips" }, chips), ...blocks]);
+}
+
+/* ---------- Farol ---------- */
+
+const FAROL_REASON = { target: "alvo", stop: "stop", manual: "manual" };
+
+function currentFarol() {
+  const ov = state.overview;
+  return ov && !state.legacy ? farolCoins(ov.signals, garimpoPrices()) : [];
+}
+
+function renderFarol() {
+  const coins = currentFarol();
+  els.secaoFarol.hidden = !coins.length;
+  if (!coins.length) return;
+  const q = quoteOf(coins[0].symbol) || "BRL";
+  const money = farolMoney(coins);
+  const first = coins[0];
+  const pct = (v) => plainPercent(v ?? 0);
+  els.farolDica.textContent = `Compras curtas, decididas por você. O bot confere o preço a cada 15 minutos, avisa no Telegram e vende sozinho em +${pct(first.targetPct)} líquido de taxas ou no stop, ${pct(first.stopPct)} abaixo do preço da compra.`;
+  const open = coins.filter((c) => c.position);
+  const priced = open.filter((c) => c.pnl != null);
+  const pnl = priced.reduce((s, c) => s + c.pnl, 0);
+  const realized = coins.reduce((s, c) => s + c.realized, 0);
+  const closed = coins.reduce((s, c) => s + c.closed, 0);
+  els.farolResumo.replaceChildren(
+    kpi("i-coins", "Em uso", formatMoney(money.used, q), "", `de ${formatMoney(money.total, q)} do Farol`, money.usedPct, "", "Quanto custou o que o Farol tem agora, contando a sobra de lote. O dinheiro sai do caixa comum na hora da compra."),
+    kpi("i-entry", "Compras abertas", `${formatCount(open.length)} de ${formatCount(coins.length)}`, "", open.length ? "Uma por moeda" : "Nenhuma compra aberta"),
+    kpi("i-wave", "Lucro líquido agora", priced.length ? formatMoney(pnl, q, { signed: true }) : "—", priced.length ? tone(pnl) : "", priced.length ? "Se vender tudo ao preço de agora" : "Sem compra aberta"),
+    kpi("i-check", "Já vendido", formatMoney(realized, q, { signed: true }), tone(realized), closed ? `${formatCount(closed)} ${closed === 1 ? "compra fechada" : "compras fechadas"}` : "Nenhuma venda ainda", null, "", "Resultado das vendas do Farol desde o começo, já sem as taxas."),
+  );
+  els.farolMoedas.replaceChildren(...coins.map(farolCard));
+  els.farolTransacoes.replaceChildren(transactionTable(farolRows(farolTrades(state.farolTimeline).slice(0, 200), coins), "Nenhuma compra ou venda do Farol ainda."));
+  els.farolAvisos.replaceChildren(avisoTable(avisoRows(state.farolAvisoTimeline, FAROL_AVISO_KIND).slice(0, 100), "Nenhum aviso ainda. O bot avisa quando a compra passa de um nível de lucro ou quando a moeda sem compra cai de um nível desde o pico."));
+}
+
+function farolNextText(c) {
+  if (!c.next) return c.position ? "—" : c.dropLevels.length && c.peak != null ? "Já avisou todos os níveis" : "—";
+  const at = c.next.price != null ? ` (${formatQuotePrice(c.next.price)})` : "";
+  if (c.next.kind === "target") return `Vende sozinho em +${plainPercent(c.next.pct)}${at}`;
+  return `${c.next.kind === "drop" ? "−" : "+"}${plainPercent(c.next.pct)}${at}`;
+}
+
+function farolCard(c) {
+  const q = quoteOf(c.symbol);
+  const p = c.position;
+  const live = saleMode(c) === "live";
+  const head = el("div", { class: "pair-head" }, [
+    coinBadge(c.symbol),
+    el("span", { class: "pair-name" }, [el("strong", {}, c.symbol), el("span", {}, `Farol · até ${formatMoney(c.budget, q)}`)]),
+    el("span", { class: "pair-price" }, [
+      el("strong", {}, c.price != null ? formatQuotePrice(c.price) : "—"),
+      el("span", { class: p ? tone(c.netPct) : "faint" }, p ? (c.netPct != null ? `${formatSignedPercent(c.netPct)} líquido` : "") : c.dropPct != null ? `${formatSignedPercent(-c.dropPct)} do pico` : ""),
+    ]),
+  ]);
+  const chips = [chip(p ? "Compra aberta" : "Sem compra", p ? "chip-accent" : "", p ? "i-entry" : "i-shield")];
+  if (c.downtrend) chips.push(chip("Tendência de baixa", "chip-warn", "i-alert", `O dia anterior fechou abaixo da média de ${c.smaPeriod ?? 50} dias.`));
+  if (c.frozen) chips.push(chip("Parado", "chip-down", "i-alert", c.frozenWhy));
+  const blocks = [];
+  if (c.frozen) {
+    blocks.push(el("div", { class: "pair-block" }, [el("div", { class: "pair-block-title" }, [svg("i-alert"), "O Farol não mexe nesta moeda"]), el("span", { class: "faint" }, `${c.frozenWhy || "Uma ordem ficou sem resposta."}${p ? " O alvo e o stop também estão parados." : ""}`)]));
+  }
+  if (p) {
+    blocks.push(
+      el("div", { class: "pair-block" }, [
+        el("div", { class: "pair-block-title" }, [svg("i-entry"), p.openedAt ? `Compra de ${formatWhen(p.openedAt)}` : "Compra aberta", el("span", { class: `right ${tone(c.pnl)}` }, c.pnl != null ? `${formatMoney(c.pnl, q, { signed: true })} (${formatSignedPercent(c.netPct)})` : "")]),
+        factList([
+          ["Preço de compra", formatQuotePrice(p.price)],
+          ["Lucro líquido agora", c.pnl != null ? formatMoney(c.pnl, q, { signed: true }) : "—"],
+          ["Próximo aviso", farolNextText(c)],
+          ["Custou", formatMoney(p.cost, q)],
+          ["Vende sozinho a", p.target != null ? formatQuotePrice(p.target) : "—"],
+          ["Stop a", p.stop != null ? formatQuotePrice(p.stop) : "—"],
+        ]),
+        el("button", { type: "button", class: "button button-ghost button-small", "data-farol-sell": c.symbol, disabled: c.frozen ? "" : null }, "Vender"),
+      ]),
+    );
+  } else {
+    blocks.push(
+      el("div", { class: "pair-block" }, [
+        el("div", { class: "pair-block-title" }, [svg("i-shield"), "Sem compra aberta"]),
+        factList([
+          ["Pico", c.peak != null ? formatQuotePrice(c.peak) : "—"],
+          ["Queda do pico", c.dropPct != null ? plainPercent(c.dropPct) : "—"],
+          ["Próximo aviso", farolNextText(c)],
+          ["Última venda", c.lastSellPrice != null ? formatQuotePrice(c.lastSellPrice) : "—"],
+        ]),
+        el("span", { class: "faint" }, `O Farol não compra sozinho. O botão compra ${formatMoney(c.buyValue, q)} no preço do momento.${live ? " Com dinheiro real, pelas travas do bot." : ""}`),
+        el("button", { type: "button", class: "button button-ghost button-small", "data-farol-buy": c.symbol, disabled: c.frozen ? "" : null }, "Comprar"),
+      ]),
+    );
+  }
+  const residue = c.residueCost > 0 ? `Sobra de lote: ${formatMoney(c.residueCost, q)}, sem alvo nem stop, entra na próxima compra. ` : "";
+  blocks.push(
+    el("div", { class: "pair-block" }, [
+      el("span", { class: "faint", title: c.residueCost > 0 ? "A Binance só vende múltiplos do lote. O que não coube na venda continua contado no dinheiro do Farol." : null },
+        `${residue}Lucro vendido ${formatMoney(c.realized, q, { signed: true })} · taxas ${formatMoney(c.fees, q)}${c.at ? ` · livro do bot de ${formatAgo(c.at)}` : ""}`),
+    ]),
+  );
+  return el("article", { class: "pair pocket", "data-symbol": c.symbol }, [head, el("div", { class: "pair-chips" }, chips), ...blocks]);
+}
+
+/** Linhas da tabela do Farol; a compra ainda aberta mostra o lucro líquido de agora. */
+function farolRows(trades, coins) {
+  const open = new Map(coins.filter((c) => c.position).map((c) => [`${c.symbol}|${c.position.id}`, c]));
+  return trades.map((t) => {
+    const sell = t.side === "sell";
+    const c = sell ? null : open.get(`${t.symbol}|${t.positionId}`);
+    return {
+      at: t.at, symbol: t.symbol, side: t.side, open: Boolean(c), price: t.price, qty: t.quantity, value: t.value,
+      pnl: sell ? t.pnl : c?.pnl ?? null,
+      pct: sell ? t.pct : c?.netPct ?? null,
+      detail: [sell ? `venda: ${FAROL_REASON[t.reason] || t.reason || "—"}` : "compra manual", t.fee != null ? `taxa ${formatMoney(t.fee, quoteOf(t.symbol))}` : ""].filter(Boolean).join(" · "),
+    };
+  });
 }
 
 /* ---------- tabela de compras e vendas de cada módulo ---------- */
@@ -1264,9 +1444,11 @@ function garimpoRows(trades, pockets) {
   });
 }
 
-/* ---------- caixa comum da Maré e do Garimpo ---------- */
+/* ---------- caixa comum dos módulos ---------- */
 
-const MODULE_NAMES = { mare: "Maré", garimpo: "Garimpo" };
+const MODULE_NAMES = { mare: "Maré", garimpo: "Garimpo", farol: "Farol" };
+/** Módulos com valor de compra que o painel troca. O Farol tem total fixo na configuração. */
+const SIZED_MODULES = ["mare", "garimpo"];
 
 function currentCaixa() {
   const ov = state.overview;
@@ -1292,6 +1474,8 @@ function renderCaixa() {
   const sizeButton = (module) =>
     el("button", { type: "button", class: "button button-ghost button-small", "data-order-size": module, disabled: state.example ? "" : null, title: state.example ? "Só funciona com a API de verdade." : null }, "Trocar valor");
   const live = state.overview?.mode === "live";
+  // Bot sem o Farol não manda o campo nem o sinal: o card não aparece.
+  const farolIn = c.farolInvested ?? (state.overview.signals.some((s) => s.kind === FAROL_KIND) ? 0 : null);
   const acct = live ? travasState(state.overview.signals)?.account : null;
   const accountKpi = acct
     ? kpi("i-coins", "Na Binance", formatMoney(acct.free, acct.quote), "", `livres em reais${acct.total > acct.free + 0.005 ? ` · total estimado ${formatMoney(acct.total, acct.quote)}` : ""}`, null, "",
@@ -1302,6 +1486,7 @@ function renderCaixa() {
     kpi("i-coins", live ? "Caixa do bot" : "Livre agora", formatMoney(c.cash, q), c.cash < 0 ? "loss" : "", live ? `livres, de até ${formatMoney(c.capital, q)} que o bot pode usar` : `de ${formatMoney(c.capital, q)} no caixa`, free, "", live ? "Quanto o bot ainda pode gastar em compras. Ele nunca passa do teto nem do saldo livre da conta." : "Dinheiro que ainda pode comprar. A barra mostra quanto do caixa está livre."),
     kpi("i-wave", "Na Maré", formatMoney(c.mareInvested, q), "", c.mareCount ? count(c.mareCount, "posição aberta", "posições abertas") : "Nenhuma posição aberta", null, "", "Quanto custaram as posições abertas da Maré."),
     kpi("i-entry", "No Garimpo", formatMoney(c.garimpoInvested, q), "", c.garimpoCount ? count(c.garimpoCount, "fatia aberta", "fatias abertas") : "Nenhuma fatia aberta", null, "", "Quanto custaram as fatias abertas do Garimpo."),
+    ...(farolIn != null ? [kpi("i-flag", "No Farol", formatMoney(farolIn, q), "", c.farolCount ? "compras abertas e sobras de lote" : "Nenhuma compra aberta", null, "", "Quanto custou o que o Farol tem agora, contando a sobra de lote das vendas.")] : []),
     kpi("i-check", "Cada compra da Maré", c.mareOrder != null ? formatMoney(c.mareOrder, q) : "—", "", sizeButton("mare"), null, "", "Valor fixo de cada compra nova da Maré. O que já está aberto fica como está."),
     kpi("i-check", "Cada fatia do Garimpo", c.garimpoSlice != null ? formatMoney(c.garimpoSlice, q) : "—", "", sizeButton("garimpo"), null, "", "Valor fixo de cada fatia nova do Garimpo. O que já está aberto fica como está."),
   );
@@ -1326,7 +1511,7 @@ function renderCaixa() {
 
 function openOrderSize(module) {
   const c = currentCaixa();
-  if (!c || !MODULE_NAMES[module]) return;
+  if (!c || !SIZED_MODULES.includes(module)) return;
   const mode = c.mode || state.overview?.mode || "dry_run";
   const now = module === "mare" ? c.mareOrder : c.garimpoSlice;
   if (state.size?.module !== module || state.size?.done) {
@@ -1544,6 +1729,79 @@ function openBuy(symbol) {
   els.venda.showModal();
 }
 
+/** Prepara o diálogo comum para um pedido do Farol. Um id por pedido até ele terminar. */
+function farolDialog(kind, coin) {
+  const mode = saleMode(coin);
+  if (state.sale?.kind !== kind || state.sale?.symbol !== coin.symbol || state.sale?.done) {
+    state.sale = { id: newCommandId(), kind, symbol: coin.symbol, sliceId: "", mode, sent: false, done: false, controller: null };
+  }
+  const live = mode === "live";
+  const buy = kind === FAROL_BUY;
+  els.vendaPalavraCampo.hidden = !needsConfirmWord(mode);
+  els.vendaPalavraRotulo.textContent = `Esta ${buy ? "compra" : "venda"} usa dinheiro real. Digite ${confirmWordFor(kind)} para confirmar.`;
+  els.vendaPalavra.value = "";
+  els.vendaConfirmar.textContent = `${buy ? "Comprar" : "Vender"}${live ? " com dinheiro real" : " (simulado)"}`;
+  els.vendaFechar.textContent = "Cancelar";
+  els.vendaEstado.textContent = state.sale.sent ? "Este pedido já foi enviado. Confirmar de novo só pergunta pelo mesmo pedido." : "";
+  els.vendaRegra.className = "hint";
+  renderSaleKey();
+  return { mode, live };
+}
+
+function openFarolBuy(symbol) {
+  const c = currentFarol().find((x) => x.symbol === symbol);
+  if (!c || c.position) return;
+  const { mode, live } = farolDialog(FAROL_BUY, c);
+  const q = quoteOf(symbol);
+  const caixa = currentCaixa();
+  const travas = live ? travasState(state.overview?.signals) : null;
+  const check = farolBuyCheck(c, { cash: caixa?.cash ?? null, travas });
+  els.vendaTitulo.textContent = `Comprar no Farol · ${symbol}`;
+  els.vendaResumo.replaceChildren(
+    factList([
+      ["Modo", live ? "Dinheiro real" : formatMode(mode)],
+      ["Preço agora", c.price != null ? formatQuotePrice(c.price) : "—"],
+      ["Valor", formatMoney(c.buyValue, q)],
+      ["Vende sozinho a", c.price != null && c.targetPct != null ? `~${formatQuotePrice(netPrice(c.price, c.targetPct, c.feeRate))}` : "—"],
+      ["Stop a", c.price != null && c.stopPct != null ? `~${formatQuotePrice(c.price * (1 - c.stopPct / 100))}` : "—"],
+      [live ? "Caixa do bot depois" : "Caixa comum depois", caixa ? formatMoney(caixa.cash - c.buyValue, q) : "—"],
+      ...(travas?.maxDailyBuy != null ? [["Compras reais hoje", `${formatMoney(travas.bought ?? 0, "BRL")} de ${formatMoney(travas.maxDailyBuy, "BRL")}`]] : []),
+    ]),
+    el("p", { class: "hint" }, live
+      ? "É uma estimativa com o preço desta tela. O bot manda uma ordem real a mercado para a Binance quando pegar o pedido (até 15 segundos depois), pelas travas do modo real. Se o pedido chegar mais de 2 minutos depois do clique, ele não compra."
+      : "É uma estimativa com o preço desta tela. O bot compra no preço do momento em que pegar o pedido (até 15 segundos depois). Simulado: nenhuma ordem vai para a Binance."),
+  );
+  els.vendaRegra.className = c.downtrend ? "hint warn-text" : "hint";
+  els.vendaRegra.textContent = `${c.downtrend ? `Tendência de baixa: o dia anterior fechou abaixo da média de ${c.smaPeriod ?? 50} dias. ` : ""}O alvo e o stop são conferidos a cada 15 minutos; numa queda rápida o stop pode vender abaixo do preço mostrado.`;
+  els.vendaConfirmar.disabled = state.example || !check.ok;
+  setSaleError(state.example ? "Estes são dados de exemplo: a compra só funciona com a API de verdade." : check.reason);
+  els.venda.showModal();
+}
+
+function openFarolSale(symbol) {
+  const c = currentFarol().find((x) => x.symbol === symbol);
+  if (!c?.position) return;
+  const { mode, live } = farolDialog(FAROL_SELL, c);
+  const q = quoteOf(symbol);
+  const est = farolSale(c.position, c.price, c.feeRate);
+  els.vendaTitulo.textContent = `Vender a compra do Farol · ${symbol}`;
+  els.vendaResumo.replaceChildren(
+    factList([
+      ["Modo", live ? "Dinheiro real" : formatMode(mode)],
+      ["Comprou a", formatQuotePrice(c.position.price)],
+      ["Preço agora", est ? formatQuotePrice(est.price) : "—"],
+      ["Vale agora", est ? formatMoney(est.value, q) : "—"],
+      ["Lucro líquido", est ? `${formatMoney(est.pnl, q, { signed: true })} (${formatSignedPercent(est.pct)})` : "—"],
+      ["Taxa da venda", est ? formatMoney(est.fee, q) : "—"],
+    ]),
+    el("p", { class: "hint" }, `É uma estimativa com o preço desta tela. O bot vende no preço do momento em que pegar o pedido (até 15 segundos depois).${live ? " A Binance só vende múltiplos do lote: uma sobra pequena pode ficar para a próxima compra." : " Simulado: nenhuma ordem vai para a Binance."}`),
+  );
+  els.vendaRegra.textContent = "Depois da venda, os avisos de queda passam a contar do preço dela.";
+  els.vendaConfirmar.disabled = state.example;
+  setSaleError(state.example ? "Estes são dados de exemplo: a venda só funciona com a API de verdade." : "");
+  els.venda.showModal();
+}
+
 /** Venda manual da posição da Maré num par: o mesmo diálogo da fatia do Garimpo. */
 function openMareSale(symbol) {
   const pair = pairList().find((p) => p.symbol === symbol);
@@ -1654,6 +1912,11 @@ function finishSale(sale, command) {
   if (command.status === "done" && r && sale.kind === GARIMPO_BUY) {
     const real = sale.mode === "live" ? " na Binance, com dinheiro real" : "";
     els.vendaEstado.textContent = `Fatia comprada${real} a ${formatQuotePrice(r.price)}, no valor de ${formatMoney(r.value, q)}. Ela vende no alvo de +100% como as outras.`;
+  } else if (command.status === "done" && r && sale.kind === FAROL_BUY) {
+    const real = sale.mode === "live" ? " na Binance, com dinheiro real," : "";
+    els.vendaEstado.textContent = `Comprado${real} a ${formatQuotePrice(r.price)}, no valor de ${formatMoney(r.value, q)}. O bot vende sozinho no alvo ou no stop.`;
+  } else if (command.status === "done" && r && sale.kind === FAROL_SELL) {
+    els.vendaEstado.textContent = `Vendido a ${formatQuotePrice(r.price)}. Entraram ${formatMoney(r.value, q)} no caixa, com lucro líquido de ${formatMoney(r.pnl, q, { signed: true })}.`;
   } else if (command.status === "done" && r && sale.kind === MARE_SELL) {
     els.vendaEstado.textContent = `Posição vendida a ${formatQuotePrice(r.price)}, no valor de ${formatMoney(r.value, q)}, com resultado de ${formatMoney(r.pnl, q, { signed: true })}. A Maré agora espera um fechamento abaixo da faixa antes de comprar ${sale.symbol} de novo.`;
   } else if (command.status === "done" && r) {
