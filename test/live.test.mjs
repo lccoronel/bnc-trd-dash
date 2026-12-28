@@ -518,12 +518,12 @@ describe("resumo do topo com Maré e Garimpo", () => {
   test("soma os dois e guarda quanto vem de cada um, só na mesma moeda", () => {
     const s = topSummary({ mare, pockets, garimpoTrades: trades, quote: "BRL", now });
     assert.equal(s.hasGarimpo, true);
-    assert.deepEqual(s.closed, { net: 112, mare: 12, garimpo: 100 });
-    assert.deepEqual(s.today, { net: 105, closed: 2, mare: 5, garimpo: 100 });
+    assert.deepEqual(s.closed, { net: 112, mare: 12, garimpo: 100, farol: 0 });
+    assert.deepEqual(s.today, { net: 105, closed: 2, mare: 5, garimpo: 100, farol: 0 });
     assert.equal(s.trades.count, 4);
     assert.equal(s.trades.garimpo, 1);
     assert.equal(s.trades.winPct, 75);
-    assert.deepEqual(s.open, { count: 4, mare: 1, garimpo: 3, pnl: -27, priced: 3 });
+    assert.deepEqual(s.open, { count: 4, mare: 1, garimpo: 3, farol: 0, pnl: -27, priced: 3 });
     assert.equal(s.last.toISOString(), "2026-12-21T15:00:00.000Z");
     assert.equal(s.lastMare.toISOString(), "2026-12-20T10:00:00.000Z");
     assert.equal(s.lastGarimpo.toISOString(), "2026-12-21T15:00:00.000Z");
@@ -541,7 +541,7 @@ describe("resumo do topo com Maré e Garimpo", () => {
       { side: "sell", symbol: "ETHBRL", day: "2026-12-03", pnl: -6, at: new Date("2026-12-03T21:00:00Z") },
     ];
     const s = topSummary({ mare: { ...mare, daily }, pockets, garimpoTrades: gTrades, quote: "BRL", now });
-    assert.deepEqual(s.month, { key: "2026-12", net: 91, mare: -3, garimpo: 94, gains: 107, losses: 16, closed: 5 });
+    assert.deepEqual(s.month, { key: "2026-12", net: 91, mare: -3, garimpo: 94, farol: 0, gains: 107, losses: 16, closed: 5 });
     // Às 23h30 de 30/11 em Brasília ainda é novembro, mesmo já sendo 1/12 em UTC.
     const late = topSummary({ mare: { ...mare, daily }, pockets, garimpoTrades: gTrades, quote: "BRL", now: new Date("2026-12-01T02:30:00Z") });
     assert.equal(late.month.key, "2026-11");

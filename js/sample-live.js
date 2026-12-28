@@ -5,7 +5,8 @@
  * essas velas. Mostra também os sinais que o bot ainda não manda (estado do
  * mercado, freio de notícias e CDI), para a tela já ter onde mostrá-los.
  * O Garimpo (módulo de quedas) tem bolsos inventados em BTC e ETH, com
- * fatias abertas e uma já vendida, separados da Maré.
+ * fatias abertas e uma já vendida, separados da Maré. O Farol tem uma compra
+ * aberta em BTC, uma venda no alvo em ETH e nada aberto em SOL.
  */
 import { band, sma, PLAN_DEFAULTS } from "./chart-math.js";
 import { brasiliaDayKey } from "./explain.js";
@@ -362,6 +363,56 @@ export function sampleGarimpo(now = new Date()) {
   return { signals: latest, timeline: history, holds, realized: realizedAll };
 }
 
+/** Farol de exemplo: os livros e os avisos, no formato que a API devolve. */
+export function sampleFarol(now = new Date()) {
+  const at = (hoursAgo) => new Date(now.getTime() - hoursAgo * 3600 * 1000).toISOString();
+  const budget = 66.66;
+  const mark = Object.fromEntries(PAIRS.map((p) => [p.symbol, sampleCandles(p.symbol, "1d", now).at(-1).close]));
+  const net = (price, pct) => (price * (1 + pct / 100)) / (1 - FEE) ** 2;
+  const rule = {
+    total_quote: "200", budget_quote: String(budget), rise_levels: ["1.5", "2", "5", "7", "9"], drop_levels: ["3", "5", "7", "10"],
+    target_pct: "10", stop_pct: "10", fee_rate: "0.001", sma_period: 50, frozen: false,
+  };
+  const signal = (symbol, seq, hoursAgo, data) => ({
+    id: `farol-${symbol.toLowerCase()}-exemplo-${seq}`, kind: "farol", occurred_at: at(hoursAgo), symbol, mode: "dry_run", data: { ...rule, seq, ...data },
+  });
+  const buy = (id, price, hoursAgo) => ({ side: "buy", position_id: id, reason: "manual", price: price.toFixed(2), quantity: ((budget * (1 - FEE)) / price).toFixed(8), value_quote: String(budget), fee_quote: (budget * FEE).toFixed(4), executed_at: at(hoursAgo) });
+
+  const btc = mark.BTCBRL / 1.031;
+  const position = (hoursAgo) => ({
+    id: "f1", opened_at: at(hoursAgo), price: btc.toFixed(2), quantity: ((budget * (1 - FEE)) / btc).toFixed(8), cost_quote: String(budget),
+    target_price: net(btc, 10).toFixed(2), stop_price: (btc * 0.9).toFixed(2),
+  });
+  const ethBuy = mark.ETHBRL * 0.94;
+  const ethSell = net(ethBuy, 10.1);
+  const pnl = budget * 0.101;
+  const btcOpen = { price: btc.toFixed(2), used_quote: String(budget), position: position(20), downtrend: false, realized_pnl_quote: "0", fees_quote: "0.07", closed_count: 0 };
+  const latest = [
+    signal("BTCBRL", 3, 1, { ...btcOpen, action: "level", fired_pct: "2", next_pct: "5", next_price: net(btc, 5).toFixed(2) }),
+    signal("ETHBRL", 3, 2, {
+      action: "level", price: mark.ETHBRL.toFixed(2), used_quote: "0", peak_price: ethSell.toFixed(2), peak_at: at(30), last_sell_price: ethSell.toFixed(2), last_sell_at: at(30),
+      fired_pct: "7", next_pct: "10", next_price: (ethSell * 0.9).toFixed(2), downtrend: false, realized_pnl_quote: pnl.toFixed(2), fees_quote: "0.14", closed_count: 1,
+    }),
+    signal("SOLBRL", 1, 3, {
+      action: "check", price: mark.SOLBRL.toFixed(2), used_quote: "0", peak_price: (mark.SOLBRL * 1.018).toFixed(2), peak_at: at(9),
+      next_pct: "3", next_price: (mark.SOLBRL * 1.018 * 0.97).toFixed(2), downtrend: true, realized_pnl_quote: "0", fees_quote: "0", closed_count: 0,
+    }),
+  ];
+  const past = [
+    signal("BTCBRL", 1, 20, { ...btcOpen, action: "buy", trade: buy("f1", btc, 20) }),
+    signal("ETHBRL", 1, 90, { action: "buy", used_quote: String(budget), trade: buy("f1", ethBuy, 90) }),
+    signal("ETHBRL", 2, 30, { action: "sell", used_quote: "0", trade: { side: "sell", position_id: "f1", reason: "target", price: ethSell.toFixed(2), quantity: ((budget * (1 - FEE)) / ethBuy).toFixed(8), value_quote: (budget + pnl).toFixed(2), fee_quote: "0.0734", pnl_quote: pnl.toFixed(2), net_pct: "10.1", executed_at: at(30) } }),
+  ];
+  const aviso = (symbol, seq, hoursAgo, data) => ({ kind: "farol_aviso", id: `aviso-${symbol.toLowerCase()}-farol-${seq}`, occurred_at: at(hoursAgo), mode: "dry_run", symbol, data: { delivered: "telegram", downtrend: false, ...data } });
+  const avisos = [
+    aviso("BTCBRL", 1, 1, { type: "alta", level_pct: "2", price: (btc * 1.024).toFixed(2), change_pct: "2.2", ai_status: "ok", ai_view: "segurar", ai_reason: "O lucro ainda é pequeno e o alvo de 10% segue valendo.", text: "Farol: BTC com +2,2% líquido" }),
+    aviso("ETHBRL", 1, 2, { type: "queda", level_pct: "-7", price: mark.ETHBRL.toFixed(2), change_pct: "-7", ai_status: "ok", ai_view: "esperar", ai_reason: "A queda segue e não há sinal de virada.", text: "Farol: ETH caiu 7% desde o pico" }),
+    aviso("ETHBRL", 2, 30, { type: "venda_auto", price: ethSell.toFixed(2), pnl_quote: pnl.toFixed(2), change_pct: "10.1", text: "Farol vendeu ETH no alvo de +10%" }),
+    aviso("SOLBRL", 1, 50, { type: "queda", level_pct: "-3", price: mark.SOLBRL.toFixed(2), change_pct: "-3.1", downtrend: true, ai_status: "indisponivel", text: "Farol: SOL caiu 3,1% desde o pico" }),
+  ];
+  return { signals: latest, timeline: [...latest, ...past, ...avisos], holds: [{ module: "farol", symbol: "BTCBRL", ref: "f1", cost_quote: String(budget), at: at(20) }], realized: pnl };
+}
+
 /** Visão geral e linha do tempo de exemplo, no formato das rotas novas. */
 export function sampleLive(now = new Date()) {
   const sims = PAIRS.map((p) => ({ symbol: p.symbol, ...simulate(p.symbol, now) }));
@@ -471,7 +522,9 @@ export function sampleLive(now = new Date()) {
   const mareHolds = sims
     .filter((s) => s.position)
     .map((s) => ({ module: "mare", symbol: s.symbol, cost_quote: (s.position.qty * s.position.price).toFixed(2), at: new Date(s.position.at * 1000).toISOString() }));
-  const holds = [...mareHolds, ...garimpo.holds];
+  const farol = sampleFarol(now);
+  signals.push(...farol.signals);
+  const holds = [...mareHolds, ...garimpo.holds, ...farol.holds];
   const sum = (list) => list.reduce((t, h) => t + Number(h.cost_quote), 0);
   const invested = sum(holds);
   signals.push({
@@ -487,7 +540,8 @@ export function sampleLive(now = new Date()) {
       invested_quote: invested.toFixed(2),
       mare_invested_quote: sum(mareHolds).toFixed(2),
       garimpo_invested_quote: sum(garimpo.holds).toFixed(2),
-      realized_pnl_quote: garimpo.realized.toFixed(2),
+      farol_invested_quote: sum(farol.holds).toFixed(2),
+      realized_pnl_quote: (garimpo.realized + farol.realized).toFixed(2),
       cdi_total_quote: "0.84",
       mare_order_quote: PER_PAIR.toFixed(2),
       garimpo_slice_quote: GARIMPO_SLICE.toFixed(2),
@@ -539,8 +593,9 @@ export function sampleLive(now = new Date()) {
       market: e.market,
       [e.type]: e,
     })),
-    ...signals.filter((s) => s.kind !== "garimpo" && s.kind !== "mare").map((s) => ({ ...s, mode: "dry_run" })),
+    ...signals.filter((s) => !["garimpo", "mare", "farol"].includes(s.kind)).map((s) => ({ ...s, mode: "dry_run" })),
     ...garimpo.timeline,
+    ...farol.timeline,
     ...sampleAvisos(now),
   ].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at) || (a.id < b.id ? 1 : -1));
 
