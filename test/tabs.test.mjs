@@ -90,8 +90,8 @@ describe("cada módulo na sua aba", () => {
 
   test("as seções estão na aba do módulo delas", () => {
     const where = {
-      resumo: ["kpis", "modulos", "caixa-nota"],
-      mare: ["mare-valor", "mare-resumo", "pares", "grafico-preco", "mare-transacoes", "grafico-curva", "grafico-dias", "motivos", "por-par", "tabela-trades", "mais-linha", "mare-avisos"],
+      resumo: ["kpis", "modulos", "caixa-nota", "grafico-preco", "pares-grafico", "intervalos"],
+      mare: ["mare-valor", "mare-resumo", "pares", "mare-transacoes", "grafico-curva", "grafico-dias", "motivos", "por-par", "tabela-trades", "mais-linha", "mare-avisos"],
       garimpo: ["garimpo-valor", "garimpo-resumo", "garimpo-bolsos", "garimpo-transacoes", "garimpo-avisos"],
       farol: ["farol-resumo", "farol-moedas", "farol-transacoes", "farol-avisos"],
     };

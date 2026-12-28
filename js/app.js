@@ -324,14 +324,14 @@ function boot() {
     }
     const card = event.target.closest("[data-symbol]");
     if (!card || event.target.closest("a")) return;
-    selectPair(card.dataset.symbol);
-    document.querySelector("#secao-grafico").scrollIntoView({ behavior: "smooth", block: "start" });
+    openPairChart(card.dataset.symbol);
   });
   els.pares.addEventListener("keydown", (event) => {
     const card = event.target.closest("[data-symbol]");
     if (!card || (event.key !== "Enter" && event.key !== " ")) return;
+    if (event.target.closest("button, a")) return;
     event.preventDefault();
-    selectPair(card.dataset.symbol);
+    openPairChart(card.dataset.symbol);
   });
   els.paresGrafico.addEventListener("click", (event) => {
     const button = event.target.closest("button[data-symbol]");
@@ -376,9 +376,10 @@ function showTab(id) {
   }
   if (!changed) return;
   window.scrollTo({ top: 0, behavior: "instant" });
-  // Os gráficos medem a tela ao desenhar, então só são feitos com a aba da Maré aberta.
-  if (id === "mare" && state.overview) {
-    renderPerformance();
+  // Os gráficos medem a tela ao desenhar, então só são feitos com a aba deles aberta.
+  if (!state.overview) return;
+  if (id === "mare") renderPerformance();
+  if (id === "resumo") {
     const pair = pairList().find((p) => p.symbol === state.selected);
     if (pair) drawPriceChart(pair, INTERVALS.find((i) => i.id === state.interval));
   }
@@ -1210,7 +1211,7 @@ function pairCard(pair) {
     ]),
   );
 
-  return el("article", { class: `pair${pos?.stale ? " stale" : ""}`, "data-symbol": pair.symbol, "data-selected": String(state.selected === pair.symbol), tabindex: "0", title: "Ver no gráfico" }, [head, el("div", { class: "pair-chips" }, chips), ...blocks]);
+  return el("article", { class: `pair${pos?.stale ? " stale" : ""}`, "data-symbol": pair.symbol, "data-selected": String(state.selected === pair.symbol), tabindex: "0", title: "Ver no gráfico do Resumo" }, [head, el("div", { class: "pair-chips" }, chips), ...blocks]);
 }
 
 /* ---------- resumo de cada módulo ---------- */
@@ -2240,6 +2241,13 @@ function factList(facts) {
 
 /* ---------- gráfico de preço ---------- */
 
+/** Do cartão da Maré para o gráfico do par, que fica no Resumo. */
+function openPairChart(symbol) {
+  goToTab("resumo", { focus: true });
+  selectPair(symbol);
+  $("#secao-grafico").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
 function selectPair(symbol) {
   state.selected = symbol;
   for (const card of els.pares.querySelectorAll("[data-symbol]")) card.dataset.selected = String(card.dataset.symbol === symbol);
@@ -2326,7 +2334,7 @@ async function loadChart({ quiet = false } = {}) {
 }
 
 async function drawPriceChart(pair, spec) {
-  if (state.tab !== "mare") return; // desenha ao abrir a aba
+  if (state.tab !== "resumo") return; // desenha ao abrir a aba
   const pc = paletteColors();
   const candles = state.chartCandles;
   if (!candles?.length) {
@@ -2336,7 +2344,7 @@ async function drawPriceChart(pair, spec) {
   }
   els.graficoVazio.hidden = true;
   const LW = await ensureCharts();
-  if (state.tab !== "mare") return;
+  if (state.tab !== "resumo") return;
   if (!charts.price) {
     const chart = LW.createChart(els.grafico, baseChartOptions(LW));
     charts.price = {

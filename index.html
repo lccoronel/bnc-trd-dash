@@ -87,22 +87,10 @@
           <div class="pairs" id="modulos"></div>
           <p class="hint" id="caixa-nota"></p>
         </section>
-      </div>
-
-      <div class="panel" id="painel-mare" role="tabpanel" aria-labelledby="aba-mare" hidden>
-        <div class="notices" data-module-notices></div>
-        <section class="section" aria-labelledby="titulo-pares">
-          <div class="section-head">
-            <h2 id="titulo-pares">Maré</h2>
-            <p class="hint">A estratégia da média longa diária. Preço da Binance, posição, banda da média longa, estado do mercado e freio de notícias. Toque num par para ver o gráfico.</p>
-            <p class="size-line" id="mare-valor"></p>
-          </div>
-          <div class="kpis module-kpis" id="mare-resumo" aria-label="Resumo da Maré"></div>
-          <div class="pairs" id="pares"></div>
-        </section>
         <section class="section card" aria-labelledby="titulo-grafico" id="secao-grafico">
           <div class="section-head">
             <h2 id="titulo-grafico">Gráfico de preço</h2>
+            <p class="hint">Com a média, a banda e as compras e vendas da Maré.</p>
             <div class="chart-controls">
               <div class="segmented" id="pares-grafico" role="group" aria-label="Par do gráfico"></div>
               <div class="segmented" id="intervalos" role="group" aria-label="Tempo de cada vela"></div>
@@ -113,6 +101,19 @@
             <p class="chart-empty" id="grafico-vazio" hidden></p>
           </div>
           <ul class="legend" id="legenda-preco"></ul>
+        </section>
+      </div>
+
+      <div class="panel" id="painel-mare" role="tabpanel" aria-labelledby="aba-mare" hidden>
+        <div class="notices" data-module-notices></div>
+        <section class="section" aria-labelledby="titulo-pares">
+          <div class="section-head">
+            <h2 id="titulo-pares">Maré</h2>
+            <p class="hint">A estratégia da média longa diária. Preço da Binance, posição, banda da média longa, estado do mercado e freio de notícias. Toque num par para ver o gráfico dele no Resumo.</p>
+            <p class="size-line" id="mare-valor"></p>
+          </div>
+          <div class="kpis module-kpis" id="mare-resumo" aria-label="Resumo da Maré"></div>
+          <div class="pairs" id="pares"></div>
         </section>
         <section class="section" aria-label="Compras e vendas da Maré">
           <div class="section-head">

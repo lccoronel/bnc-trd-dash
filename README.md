@@ -41,8 +41,8 @@ Tudo se atualiza sozinho a cada 15 segundos (o contador fica no topo; a busca pa
 O painel tem quatro abas: **Resumo**, **Maré**, **Garimpo** e **Farol**. A aba fica no endereço (`#mare`, `#garimpo`, `#farol`), então dá para favoritar, e o Voltar do navegador funciona. Ao lado do nome de cada módulo aparece quantas compras abertas ele tem, em amarelo quando algo pede atenção (freio de notícias, posição duvidosa ou moeda parada).
 
 - **Topo fixo, em todas as abas:** estado e versão do bot, caixa do bot, saldo na Binance, o que comprou hoje contra o teto do dia, o resultado das vendas de hoje contra o limite de perda e o botão **Parar tudo** (ou **Retomar**). Avisos gerais (bot parado, compras paradas, erro de rede) também aparecem em qualquer aba.
-- **Resumo:** os três módulos somados, um cartão por módulo e a nota do caixa.
-- **Maré:** pares, gráfico, compras e vendas, curvas de resultado, trades fechados e os avisos dela.
+- **Resumo:** os três módulos somados, um cartão por módulo, a nota do caixa e o gráfico de preço dos pares da Maré.
+- **Maré:** pares (tocar num deles abre o gráfico dele no Resumo), compras e vendas, curvas de resultado, trades fechados e os avisos dela.
 - **Garimpo** e **Farol:** só o que é de cada um.
 
 Em detalhe:
