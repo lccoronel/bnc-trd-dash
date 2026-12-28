@@ -187,9 +187,9 @@ describe("Farol: exemplo e tela", () => {
     assert.ok(mine.items.length > 0 && mine.items.every((i) => i.kind === FAROL_KIND));
   });
 
-  test("a página tem a seção do Farol escondida até o bot mandar o livro", async () => {
+  test("a página tem a aba do Farol com o conteúdo escondido até o bot mandar o livro", async () => {
     const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
-    assert.match(html, /id="secao-farol" hidden/);
+    assert.match(html, /id="farol-conteudo" hidden/);
     const app = await readFile(new URL("../js/app.js", import.meta.url), "utf8");
     assert.match(app, /"data-farol-buy"/);
     assert.match(app, /"data-farol-sell"/);

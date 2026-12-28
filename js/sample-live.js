@@ -131,7 +131,7 @@ function order(id, symbol, role, side, at, qty, price, client, isStop = false) {
     schema_version: 1,
     type: "order",
     occurred_at: iso(at),
-    mode: "dry_run",
+    mode: "live",
     market: "spot",
     symbol,
     strategy: "media-longa-diaria",
@@ -154,7 +154,7 @@ function trade(id, symbol, at, position, exit, pnl, reason) {
     schema_version: 1,
     type: "trade",
     occurred_at: iso(at),
-    mode: "dry_run",
+    mode: "live",
     market: "spot",
     symbol,
     strategy: "media-longa-diaria",
@@ -312,7 +312,7 @@ export function sampleGarimpo(now = new Date()) {
       kind: "garimpo",
       occurred_at: new Date(at.getTime() + DAY + 90 * 1000).toISOString(),
       symbol: plan.symbol,
-      mode: "dry_run",
+      mode: "live",
       data: {
         action,
         candle_open: at.toISOString(),
@@ -374,7 +374,7 @@ export function sampleFarol(now = new Date()) {
     target_pct: "10", stop_pct: "10", fee_rate: "0.001", sma_period: 50, frozen: false,
   };
   const signal = (symbol, seq, hoursAgo, data) => ({
-    id: `farol-${symbol.toLowerCase()}-exemplo-${seq}`, kind: "farol", occurred_at: at(hoursAgo), symbol, mode: "dry_run", data: { ...rule, seq, ...data },
+    id: `farol-${symbol.toLowerCase()}-exemplo-${seq}`, kind: "farol", occurred_at: at(hoursAgo), symbol, mode: "live", data: { ...rule, seq, ...data },
   });
   const buy = (id, price, hoursAgo) => ({ side: "buy", position_id: id, reason: "manual", price: price.toFixed(2), quantity: ((budget * (1 - FEE)) / price).toFixed(8), value_quote: String(budget), fee_quote: (budget * FEE).toFixed(4), executed_at: at(hoursAgo) });
 
@@ -403,7 +403,7 @@ export function sampleFarol(now = new Date()) {
     signal("ETHBRL", 1, 90, { action: "buy", used_quote: String(budget), trade: buy("f1", ethBuy, 90) }),
     signal("ETHBRL", 2, 30, { action: "sell", used_quote: "0", trade: { side: "sell", position_id: "f1", reason: "target", price: ethSell.toFixed(2), quantity: ((budget * (1 - FEE)) / ethBuy).toFixed(8), value_quote: (budget + pnl).toFixed(2), fee_quote: "0.0734", pnl_quote: pnl.toFixed(2), net_pct: "10.1", executed_at: at(30) } }),
   ];
-  const aviso = (symbol, seq, hoursAgo, data) => ({ kind: "farol_aviso", id: `aviso-${symbol.toLowerCase()}-farol-${seq}`, occurred_at: at(hoursAgo), mode: "dry_run", symbol, data: { delivered: "telegram", downtrend: false, ...data } });
+  const aviso = (symbol, seq, hoursAgo, data) => ({ kind: "farol_aviso", id: `aviso-${symbol.toLowerCase()}-farol-${seq}`, occurred_at: at(hoursAgo), mode: "live", symbol, data: { delivered: "telegram", downtrend: false, ...data } });
   const avisos = [
     aviso("BTCBRL", 1, 1, { type: "alta", level_pct: "2", price: (btc * 1.024).toFixed(2), change_pct: "2.2", ai_status: "ok", ai_view: "segurar", ai_reason: "O lucro ainda é pequeno e o alvo de 10% segue valendo.", text: "Farol: BTC com +2,2% líquido" }),
     aviso("ETHBRL", 1, 2, { type: "queda", level_pct: "-7", price: mark.ETHBRL.toFixed(2), change_pct: "-7", ai_status: "ok", ai_view: "esperar", ai_reason: "A queda segue e não há sinal de virada.", text: "Farol: ETH caiu 7% desde o pico" }),
@@ -532,7 +532,7 @@ export function sampleLive(now = new Date()) {
     kind: "caixa",
     occurred_at: new Date(now.getTime() - 40 * 60 * 1000).toISOString(),
     symbol: "",
-    mode: "dry_run",
+    mode: "live",
     data: {
       event: "skip",
       capital_quote: CAIXA_CAPITAL.toFixed(2),
@@ -552,17 +552,31 @@ export function sampleLive(now = new Date()) {
     },
   });
 
+  // Travas do modo real e saldo da conta, que a faixa do topo mostra em todas as abas.
+  signals.push({
+    id: "exemplo-travas-1",
+    kind: "travas",
+    occurred_at: new Date(now.getTime() - 60 * 1000).toISOString(),
+    symbol: "",
+    mode: "live",
+    data: {
+      paused: false, day: today, bought_today_quote: "0", realized_today_quote: "0", orders_today: 0,
+      max_order_quote: "500.00", max_daily_buy_quote: "800.00", daily_loss_limit_quote: "300.00", loss_locked: false,
+      account: { quote_asset: "BRL", free_quote: "2209.98", locked_quote: "0", total_quote: "3127.40", unpriced_assets: 0, checked_at: new Date(now.getTime() - 3 * 60 * 1000).toISOString(), assets: [] },
+    },
+  });
+
   const overview = {
     example: true,
     server_time: now.toISOString(),
-    mode: "dry_run",
+    mode: "live",
     online: true,
     instance: {
       instance: "mac-mini",
       version: "v0.1.0",
       commit: "a1b2c3d4e5f67890",
       started_at: started.toISOString(),
-      mode: "dry_run",
+      mode: "live",
       config_source: "arquivo",
       config_name: "plano-media-longa.yaml",
       symbols: PAIRS.map((p) => p.symbol),
@@ -593,7 +607,7 @@ export function sampleLive(now = new Date()) {
       market: e.market,
       [e.type]: e,
     })),
-    ...signals.filter((s) => !["garimpo", "mare", "farol"].includes(s.kind)).map((s) => ({ ...s, mode: "dry_run" })),
+    ...signals.filter((s) => !["garimpo", "mare", "farol", "travas"].includes(s.kind)).map((s) => ({ ...s, mode: "live" })),
     ...garimpo.timeline,
     ...farol.timeline,
     ...sampleAvisos(now),
@@ -602,20 +616,25 @@ export function sampleLive(now = new Date()) {
   return { overview, timeline: { items: timeline, server_time: now.toISOString() } };
 }
 
-/** Dois avisos do Garimpo de exemplo, como o bot manda no Telegram. */
+/** Avisos do Garimpo e da Maré de exemplo, como o bot manda no Telegram. */
 function sampleAvisos(now) {
   const at = (hoursAgo) => new Date(now.getTime() - hoursAgo * 3600 * 1000).toISOString();
   return [
     {
-      kind: "garimpo_aviso", id: "aviso-btcbrl-exemplo-1", occurred_at: at(5), mode: "dry_run", symbol: "BTCBRL",
+      kind: "garimpo_aviso", id: "aviso-btcbrl-exemplo-1", occurred_at: at(5), mode: "live", symbol: "BTCBRL",
       data: { type: "queda", level_pct: "-3", price: "260700", reference_price: "268824", change_pct: "-3.02", ai_status: "ok", ai_view: "esperar",
         ai_reason: "A queda ainda está longe da compra automática e o histórico mostra que costuma seguir.", delivered: "telegram",
         text: "BTC caiu 3% desde a sua venda de 22/12\nR$ 268.824 → R$ 260.700." },
     },
     {
-      kind: "garimpo_aviso", id: "aviso-ethbrl-exemplo-1", occurred_at: at(2), mode: "dry_run", symbol: "ETHBRL",
+      kind: "garimpo_aviso", id: "aviso-ethbrl-exemplo-1", occurred_at: at(2), mode: "live", symbol: "ETHBRL",
       data: { type: "queda", level_pct: "-2", price: "8480", reference_price: "8653.25", change_pct: "-2", ai_status: "indisponivel", delivered: "telegram",
         text: "ETH caiu 2% desde a sua venda de 22/12\nR$ 8.653,25 → R$ 8.480,00." },
+    },
+    {
+      kind: "garimpo_aviso", id: "aviso-solbrl-exemplo-mare", occurred_at: at(9), mode: "live", symbol: "SOLBRL",
+      data: { type: "mare_perto", ai_status: "ok", ai_view: "esperar", ai_reason: "O preço ainda não fechou acima da linha.", delivered: "telegram",
+        text: "SOL está a 1,5% da linha de compra da Maré" },
     },
   ];
 }

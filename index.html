@@ -36,166 +36,201 @@
     <a class="skip" href="#conteudo">Ir para o conteúdo</a>
 
     <header class="bar" id="topo">
-      <div class="bar-title">
-        <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" /><path class="peak" d="M8 20.5 16 8l8 12.5" /><path class="base" d="M11 20.5h10" /></svg>
-        <div>
-          <p class="eyebrow">Bot de trade · Binance</p>
-          <h1>Painel ao vivo</h1>
+      <div class="bar-in">
+        <div class="bar-title">
+          <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" /><path class="peak" d="M8 20.5 16 8l8 12.5" /><path class="base" d="M11 20.5h10" /></svg>
+          <div>
+            <p class="eyebrow">Bot de trade · Binance</p>
+            <h1>Painel ao vivo</h1>
+          </div>
         </div>
-      </div>
-      <div class="bar-status" id="status-bot" aria-live="polite">
-        <span class="pill pill-wait"><span class="dot"></span>Conectando…</span>
-      </div>
-      <div class="bar-actions">
-        <button type="button" class="icon-button" id="botao-atualizar" title="Atualizar agora">
-          <svg class="icon"><use href="#i-refresh" /></svg>
-          <span id="contagem" class="countdown">—</span>
-        </button>
-        <button type="button" class="icon-button" id="botao-config" title="Conexão com a API" aria-controls="conexao">
-          <svg class="icon"><use href="#i-gear" /></svg>
-          <span class="sr-only">Conexão com a API</span>
-        </button>
+        <div class="bar-status" id="status-bot" aria-live="polite">
+          <span class="pill pill-wait"><span class="dot"></span>Conectando…</span>
+        </div>
+        <div class="bar-actions">
+          <button type="button" class="icon-button" id="botao-atualizar" title="Atualizar agora">
+            <svg class="icon"><use href="#i-refresh" /></svg>
+            <span id="contagem" class="countdown">—</span>
+          </button>
+          <button type="button" class="icon-button" id="botao-config" title="Conexão com a API" aria-controls="conexao">
+            <svg class="icon"><use href="#i-gear" /></svg>
+            <span class="sr-only">Conexão com a API</span>
+          </button>
+        </div>
+        <section class="common" aria-label="Caixa e travas, comuns aos três módulos">
+          <dl class="common-facts" id="comum"></dl>
+          <div class="common-halt">
+            <span id="compras-estado"></span>
+            <button type="button" class="button button-halt" id="botao-parar">Parar tudo</button>
+          </div>
+        </section>
+        <div class="tabs" id="abas" role="tablist" aria-label="Visões do painel">
+          <button type="button" role="tab" id="aba-resumo" data-tab="resumo" aria-controls="painel-resumo" aria-selected="true">Resumo<span class="tab-badge" hidden></span></button>
+          <button type="button" role="tab" id="aba-mare" data-tab="mare" aria-controls="painel-mare" aria-selected="false" tabindex="-1">Maré<span class="tab-badge" hidden></span></button>
+          <button type="button" role="tab" id="aba-garimpo" data-tab="garimpo" aria-controls="painel-garimpo" aria-selected="false" tabindex="-1">Garimpo<span class="tab-badge" hidden></span></button>
+          <button type="button" role="tab" id="aba-farol" data-tab="farol" aria-controls="painel-farol" aria-selected="false" tabindex="-1">Farol<span class="tab-badge" hidden></span></button>
+        </div>
       </div>
     </header>
 
     <main id="conteudo">
       <div id="avisos" class="notices" aria-live="polite"></div>
 
-      <section class="kpis" id="kpis" aria-label="Resumo"></section>
-
-      <section class="section" aria-labelledby="titulo-caixa" id="secao-caixa" hidden>
-        <div class="section-head">
-          <h2 id="titulo-caixa">Caixa comum</h2>
-          <p class="hint">O dinheiro que a Maré, o Garimpo e o Farol dividem. Cada compra sai daqui com valor fixo e cada venda volta para cá. Sem dinheiro para a compra, ela é pulada e o motivo aparece aqui.</p>
-        </div>
-        <div class="kpis module-kpis" id="caixa-resumo" aria-label="Caixa comum"></div>
-        <p class="hint" id="caixa-nota"></p>
-      </section>
-
-      <section class="section" aria-labelledby="titulo-pares">
-        <div class="section-head">
-          <h2 id="titulo-pares">Pares (Maré)</h2>
-          <p class="hint">A estratégia da média longa diária. Preço da Binance, posição, banda da média longa, estado do mercado, freio de notícias e CDI. Toque num par para ver o gráfico.</p>
-        </div>
-        <div class="kpis module-kpis" id="mare-resumo" aria-label="Resumo da Maré"></div>
-        <div class="pairs" id="pares"></div>
-        <div class="section-head sub">
-          <h3>Compras e vendas da Maré</h3>
-          <p class="hint">Mais novas primeiro. Posição aberta mostra o resultado a preço de hoje.</p>
-        </div>
-        <div id="mare-transacoes"></div>
-      </section>
-
-      <section class="section" aria-labelledby="titulo-garimpo" id="secao-garimpo">
-        <div class="section-head">
-          <h2 id="titulo-garimpo">Garimpo</h2>
-          <p class="hint" id="garimpo-dica">Módulo de quedas, com fatias separadas da Maré. Compra uma fatia quando o preço fica 40% abaixo da máxima de 90 dias (até 3 fatias) e vende cada fatia quando ela dobra (+100%).</p>
-        </div>
-        <div class="kpis module-kpis" id="garimpo-resumo" aria-label="Resumo do Garimpo"></div>
-        <div class="pairs" id="garimpo-bolsos"></div>
-        <div class="section-head sub">
-          <h3>Compras e vendas do Garimpo</h3>
-          <p class="hint">Mais novas primeiro. Fatia aberta mostra o resultado a preço de hoje.</p>
-        </div>
-        <div id="garimpo-transacoes"></div>
-        <div class="section-head sub">
-          <h3>Avisos no Telegram</h3>
-          <p class="hint">O que o bot mandou: quedas desde a venda e altas das fatias do Garimpo, a Maré perto da linha de compra e o resumo da manhã, com a visão da IA local. Mais novos primeiro.</p>
-        </div>
-        <div id="garimpo-avisos"></div>
-      </section>
-
-      <section class="section" aria-labelledby="titulo-farol" id="secao-farol" hidden>
-        <div class="section-head">
-          <h2 id="titulo-farol">Farol</h2>
-          <p class="hint" id="farol-dica"></p>
-        </div>
-        <div class="kpis module-kpis" id="farol-resumo" aria-label="Resumo do Farol"></div>
-        <div class="pairs" id="farol-moedas"></div>
-        <div class="section-head sub">
-          <h3>Compras e vendas do Farol</h3>
-          <p class="hint">Mais novas primeiro. O resultado já desconta as taxas.</p>
-        </div>
-        <div id="farol-transacoes"></div>
-        <div class="section-head sub">
-          <h3>Avisos do Farol no Telegram</h3>
-          <p class="hint">Altas da compra aberta, quedas desde o pico, vendas no alvo e no stop e o resumo da manhã, com a visão da IA local.</p>
-        </div>
-        <div id="farol-avisos"></div>
-      </section>
-
-      <section class="section card" aria-labelledby="titulo-grafico" id="secao-grafico">
-        <div class="section-head">
-          <h2 id="titulo-grafico">Gráfico de preço</h2>
-          <div class="chart-controls">
-            <div class="segmented" id="pares-grafico" role="group" aria-label="Par do gráfico"></div>
-            <div class="segmented" id="intervalos" role="group" aria-label="Tempo de cada vela"></div>
-          </div>
-        </div>
-        <div class="chart-wrap">
-          <div id="grafico-preco" class="chart chart-price" role="img" aria-label="Velas, média longa e banda do par escolhido"></div>
-          <p class="chart-empty" id="grafico-vazio" hidden></p>
-        </div>
-        <ul class="legend" id="legenda-preco"></ul>
-      </section>
-
-      <div class="grid-2">
-        <section class="section card" aria-labelledby="titulo-curva">
+      <div class="panel" id="painel-resumo" role="tabpanel" aria-labelledby="aba-resumo">
+        <div class="notices" data-module-notices></div>
+        <section class="kpis" id="kpis" aria-label="Os três módulos juntos"></section>
+        <section class="section" aria-labelledby="titulo-modulos">
           <div class="section-head">
-            <h2 id="titulo-curva">Resultado acumulado</h2>
-            <p class="hint">Soma dos trades fechados, na ordem em que fecharam.</p>
+            <h2 id="titulo-modulos">Cada módulo</h2>
+            <p class="hint">Os três dividem o mesmo caixa. Os detalhes de cada um ficam na aba dele.</p>
           </div>
-          <div id="grafico-curva" class="chart chart-small" role="img" aria-label="Curva do resultado acumulado"></div>
-          <div class="section-head sub">
-            <h3>Por dia</h3>
-            <p class="hint">Resultado de cada dia, no horário de Brasília.</p>
-          </div>
-          <div id="grafico-dias" class="chart chart-small" role="img" aria-label="Resultado por dia"></div>
-        </section>
-
-        <section class="section card" aria-labelledby="titulo-motivos">
-          <div class="section-head">
-            <h2 id="titulo-motivos">Por que as posições fecharam</h2>
-          </div>
-          <div id="motivos" class="bars"></div>
-          <div class="section-head sub">
-            <h3>Por par</h3>
-          </div>
-          <div id="por-par" class="bars"></div>
+          <div class="pairs" id="modulos"></div>
+          <p class="hint" id="caixa-nota"></p>
         </section>
       </div>
 
-      <section class="section card" aria-labelledby="titulo-tabela">
-        <div class="section-head">
-          <h2 id="titulo-tabela">Trades fechados</h2>
-          <label class="inline-field">
-            <span>Par</span>
-            <select id="filtro-par-tabela"><option value="">Todos</option></select>
-          </label>
+      <div class="panel" id="painel-mare" role="tabpanel" aria-labelledby="aba-mare" hidden>
+        <div class="notices" data-module-notices></div>
+        <section class="section" aria-labelledby="titulo-pares">
+          <div class="section-head">
+            <h2 id="titulo-pares">Maré</h2>
+            <p class="hint">A estratégia da média longa diária. Preço da Binance, posição, banda da média longa, estado do mercado e freio de notícias. Toque num par para ver o gráfico.</p>
+            <p class="size-line" id="mare-valor"></p>
+          </div>
+          <div class="kpis module-kpis" id="mare-resumo" aria-label="Resumo da Maré"></div>
+          <div class="pairs" id="pares"></div>
+        </section>
+        <section class="section card" aria-labelledby="titulo-grafico" id="secao-grafico">
+          <div class="section-head">
+            <h2 id="titulo-grafico">Gráfico de preço</h2>
+            <div class="chart-controls">
+              <div class="segmented" id="pares-grafico" role="group" aria-label="Par do gráfico"></div>
+              <div class="segmented" id="intervalos" role="group" aria-label="Tempo de cada vela"></div>
+            </div>
+          </div>
+          <div class="chart-wrap">
+            <div id="grafico-preco" class="chart chart-price" role="img" aria-label="Velas, média longa e banda do par escolhido"></div>
+            <p class="chart-empty" id="grafico-vazio" hidden></p>
+          </div>
+          <ul class="legend" id="legenda-preco"></ul>
+        </section>
+        <section class="section" aria-label="Compras e vendas da Maré">
+          <div class="section-head">
+            <h3>Compras e vendas da Maré</h3>
+            <p class="hint">Mais novas primeiro. Posição aberta mostra o resultado a preço de hoje.</p>
+          </div>
+          <div id="mare-transacoes"></div>
+        </section>
+        <div class="grid-2">
+          <section class="section card" aria-labelledby="titulo-curva">
+            <div class="section-head">
+              <h2 id="titulo-curva">Resultado acumulado</h2>
+              <p class="hint">Soma dos trades fechados, na ordem em que fecharam.</p>
+            </div>
+            <div id="grafico-curva" class="chart chart-small" role="img" aria-label="Curva do resultado acumulado"></div>
+            <div class="section-head sub">
+              <h3>Por dia</h3>
+              <p class="hint">Resultado de cada dia, no horário de Brasília.</p>
+            </div>
+            <div id="grafico-dias" class="chart chart-small" role="img" aria-label="Resultado por dia"></div>
+          </section>
+
+          <section class="section card" aria-labelledby="titulo-motivos">
+            <div class="section-head">
+              <h2 id="titulo-motivos">Por que as posições fecharam</h2>
+            </div>
+            <div id="motivos" class="bars"></div>
+            <div class="section-head sub">
+              <h3>Por par</h3>
+            </div>
+            <div id="por-par" class="bars"></div>
+          </section>
         </div>
-        <div class="table-wrap">
-          <table class="trades" id="tabela-trades">
-            <thead>
-              <tr>
-                <th scope="col"><button type="button" data-sort="time">Fechado em</button></th>
-                <th scope="col"><button type="button" data-sort="symbol">Par</button></th>
-                <th scope="col">Lado</th>
-                <th scope="col" class="num">Entrada</th>
-                <th scope="col" class="num">Saída</th>
-                <th scope="col" class="num"><button type="button" data-sort="pnl">Resultado</button></th>
-                <th scope="col" class="num"><button type="button" data-sort="pct">%</button></th>
-                <th scope="col">Motivo</th>
-                <th scope="col" class="num"><button type="button" data-sort="duration">Duração</button></th>
-              </tr>
-            </thead>
-            <tbody></tbody>
-          </table>
-        </div>
-        <p class="hint" id="nota-tabela"></p>
-        <div class="row-actions">
-          <button type="button" class="button button-ghost" id="mais-linha" hidden>Carregar mais antigos</button>
-        </div>
-      </section>
+        <section class="section card" aria-labelledby="titulo-tabela">
+          <div class="section-head">
+            <h2 id="titulo-tabela">Trades fechados</h2>
+            <label class="inline-field">
+              <span>Par</span>
+              <select id="filtro-par-tabela"><option value="">Todos</option></select>
+            </label>
+          </div>
+          <div class="table-wrap">
+            <table class="trades" id="tabela-trades">
+              <thead>
+                <tr>
+                  <th scope="col"><button type="button" data-sort="time">Fechado em</button></th>
+                  <th scope="col"><button type="button" data-sort="symbol">Par</button></th>
+                  <th scope="col">Lado</th>
+                  <th scope="col" class="num">Entrada</th>
+                  <th scope="col" class="num">Saída</th>
+                  <th scope="col" class="num"><button type="button" data-sort="pnl">Resultado</button></th>
+                  <th scope="col" class="num"><button type="button" data-sort="pct">%</button></th>
+                  <th scope="col">Motivo</th>
+                  <th scope="col" class="num"><button type="button" data-sort="duration">Duração</button></th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <p class="hint" id="nota-tabela"></p>
+          <div class="row-actions">
+            <button type="button" class="button button-ghost" id="mais-linha" hidden>Carregar mais antigos</button>
+          </div>
+        </section>
+        <section class="section" aria-labelledby="titulo-mare-avisos">
+          <div class="section-head">
+            <h3 id="titulo-mare-avisos">Avisos da Maré no Telegram</h3>
+            <p class="hint">Quando o preço chega perto da linha de compra. Mais novos primeiro.</p>
+          </div>
+          <div id="mare-avisos"></div>
+        </section>
+      </div>
+
+      <div class="panel" id="painel-garimpo" role="tabpanel" aria-labelledby="aba-garimpo" hidden>
+        <section class="section" aria-labelledby="titulo-garimpo" id="secao-garimpo">
+          <div class="section-head">
+            <h2 id="titulo-garimpo">Garimpo</h2>
+            <p class="hint" id="garimpo-dica">Módulo de quedas, com fatias separadas da Maré. Compra uma fatia quando o preço fica 40% abaixo da máxima de 90 dias (até 3 fatias) e vende cada fatia quando ela dobra (+100%).</p>
+            <p class="size-line" id="garimpo-valor"></p>
+          </div>
+          <div class="kpis module-kpis" id="garimpo-resumo" aria-label="Resumo do Garimpo"></div>
+          <div class="pairs" id="garimpo-bolsos"></div>
+          <div class="section-head sub">
+            <h3>Compras e vendas do Garimpo</h3>
+            <p class="hint">Mais novas primeiro. Fatia aberta mostra o resultado a preço de hoje.</p>
+          </div>
+          <div id="garimpo-transacoes"></div>
+          <div class="section-head sub">
+            <h3>Avisos do Garimpo no Telegram</h3>
+            <p class="hint">O que o bot mandou: quedas desde a venda, altas das fatias e o resumo da manhã, com a visão da IA local. Mais novos primeiro.</p>
+          </div>
+          <div id="garimpo-avisos"></div>
+        </section>
+      </div>
+
+      <div class="panel" id="painel-farol" role="tabpanel" aria-labelledby="aba-farol" hidden>
+        <section class="section" aria-labelledby="titulo-farol" id="secao-farol">
+          <div class="section-head">
+            <h2 id="titulo-farol">Farol</h2>
+            <p class="hint" id="farol-dica"></p>
+          </div>
+          <p class="waiting" id="farol-vazio">O bot ainda não mandou o Farol.</p>
+          <div id="farol-conteudo" hidden>
+            <div class="kpis module-kpis" id="farol-resumo" aria-label="Resumo do Farol"></div>
+            <div class="pairs" id="farol-moedas"></div>
+            <div class="section-head sub">
+              <h3>Compras e vendas do Farol</h3>
+              <p class="hint">Mais novas primeiro. O resultado já desconta as taxas.</p>
+            </div>
+            <div id="farol-transacoes"></div>
+            <div class="section-head sub">
+              <h3>Avisos do Farol no Telegram</h3>
+              <p class="hint">Altas da compra aberta, quedas desde o pico, vendas no alvo e no stop e o resumo da manhã, com a visão da IA local.</p>
+            </div>
+            <div id="farol-avisos"></div>
+          </div>
+        </section>
+      </div>
 
       <details class="section card" id="conexao">
         <summary>Conexão com a API</summary>
@@ -217,7 +252,7 @@
     </main>
 
     <footer class="foot">
-      <p>Horários no horário de Brasília. Preços públicos da Binance, sem login. O painel só lê, com três exceções: os botões Vender agora, Trocar valor e Parar tudo deixam um pedido na API com a chave do painel, digitada por você. Ver o modo real pede a senha de leitura.</p>
+      <p>Horários no horário de Brasília. Preços públicos da Binance, sem login. O painel só lê, com três exceções: os botões de compra e venda, Trocar valor e Parar tudo deixam um pedido na API com a chave do painel, digitada por você. Ver o modo real pede a senha de leitura.</p>
       <p>Gráficos feitos com <a href="https://www.tradingview.com/" rel="noopener" target="_blank">TradingView Lightweight Charts™</a>, licença Apache 2.0.</p>
     </footer>
 

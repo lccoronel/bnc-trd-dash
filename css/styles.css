@@ -56,21 +56,43 @@ a { color: var(--accent); }
 .faint { color: var(--faint); }
 .hint { color: var(--faint); font-size: 0.86rem; margin: 0; }
 
-/* Barra do topo */
+/* Barra do topo: estado do bot, caixa e travas comuns e as abas. Fica fixa em todas as visões. */
 .bar {
   position: sticky;
   top: 0;
   z-index: 20;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 16px;
   margin: 0 calc(-1 * max(14px, env(safe-area-inset-left)));
-  padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 10px max(14px, env(safe-area-inset-left));
-  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 0 max(14px, env(safe-area-inset-left));
+  background: color-mix(in srgb, var(--bg) 94%, transparent);
   backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--line);
 }
+.bar-in { max-width: 1280px; margin: 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+
+/* Faixa comum aos três módulos */
+.common { flex: 1 0 100%; min-width: 0; display: flex; align-items: center; gap: 10px 18px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-card); }
+.common-facts { flex: 1; min-width: 0; margin: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px 16px; }
+.common-facts dt { color: var(--faint); font-size: 0.76rem; font-weight: 600; }
+.common-facts dd { margin: 0; line-height: 1.25; }
+.common-facts strong { font-family: var(--mono); font-weight: 500; font-size: 1rem; white-space: nowrap; }
+.common-facts small { color: var(--faint); font-size: 0.76rem; white-space: nowrap; }
+.common-halt { display: flex; align-items: center; gap: 10px; }
+.button.button-halt { white-space: nowrap; color: var(--loss); background: var(--loss-bg); border-color: color-mix(in srgb, var(--loss) 45%, transparent); }
+.button.button-halt[data-kind="resume"] { color: var(--gain); background: var(--gain-bg); border-color: color-mix(in srgb, var(--gain) 45%, transparent); }
+
+/* Abas */
+.tabs { flex: 1 0 100%; min-width: 0; display: flex; gap: 4px; }
+.tabs button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 42px; padding: 0 16px; font: inherit; font-size: 0.95rem; font-weight: 700; color: var(--muted); background: none; border: 0; border-bottom: 3px solid transparent; cursor: pointer; white-space: nowrap; }
+.tabs button:hover { color: var(--text); }
+.tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+.tab-badge { min-width: 19px; padding: 1px 5px; border-radius: 999px; font-size: 0.72rem; line-height: 1.4; text-align: center; color: var(--muted); background: var(--bg-raise); border: 1px solid var(--line); }
+.tab-badge[data-alert="true"] { color: var(--warn); background: var(--warn-bg); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+[hidden] { display: none !important; }
+.panel { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); }
+.section { scroll-margin-top: calc(var(--topo, 160px) + 12px); }
+.size-line { margin: 0; display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 0.88rem; }
+.size-line:empty { display: none; }
+.size-line strong { color: var(--text); font-weight: 500; }
 .bar-title { display: flex; align-items: center; gap: 10px; }
 .logo { width: 30px; height: 30px; flex: none; display: block; }
 .logo rect { fill: var(--bg-raise); }
@@ -242,7 +264,17 @@ details.card > summary { cursor: pointer; font-weight: 800; }
 .foot p { margin: 0; }
 
 @media (max-width: 640px) {
-  .bar-status { order: 3; flex-basis: 100%; }
+  .bar-in { gap: 7px 10px; }
+  .bar-title .eyebrow, .bar-title h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .bar-status { flex: 1 1 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .common { padding: 7px 9px; gap: 10px; }
+  .common-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 10px; }
+  .common-facts strong { font-size: 0.84rem; }
+  .common-facts dt { font-size: 0.7rem; line-height: 1.2; }
+  .common-facts small, #compras-estado { display: none; }
+  .common-halt .button { padding: 8px 10px; font-size: 0.82rem; }
+  .tabs { gap: 0; }
+  .tabs button { flex: 1 1 auto; padding: 0 4px; font-size: 0.88rem; gap: 5px; }
   .chart-price { height: 340px; }
   .kpi-value { font-size: 1.2rem; }
 }
@@ -278,4 +310,5 @@ table.tx { min-width: 860px; }
 .pair-block-title .chip.right { font-family: inherit; font-size: 0.68rem; padding: 2px 8px; }
 .pair-block > .button-small { margin-top: 6px; }
 .kpi-detail .button-small { margin-top: 4px; }
-#caixa-nota { margin-top: 10px; }
+#caixa-nota { margin-top: 12px; }
+#garimpo-bolsos + .sub { margin-top: 18px; }

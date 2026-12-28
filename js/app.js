@@ -35,6 +35,7 @@ import {
   garimpoTrades,
   AVISO_KIND,
   avisoRows,
+  splitAvisos,
   mergeTimeline,
   newestTime,
   normalizeOverview,
@@ -45,6 +46,7 @@ import {
 } from "./live.js";
 import { FAROL_AVISO_KIND, FAROL_KIND, farolBuyCheck, farolCoins, farolMoney, farolSale, farolTrades, netPrice } from "./farol.js";
 import { sampleCandles, sampleLive } from "./sample-live.js";
+import { DEFAULT_TAB, TABS, buyingState, tabBadges, tabFromHash, tabFromKey } from "./tabs.js";
 import {
   HALT,
   HALT_CONFIRM_WORD,
@@ -131,11 +133,19 @@ const els = {
   vendaConfirmar: $("#venda-confirmar"),
   vendaFechar: $("#venda-fechar"),
   vendaEsquecerChave: $("#venda-esquecer-chave"),
-  secaoCaixa: $("#secao-caixa"),
-  caixaResumo: $("#caixa-resumo"),
+  topo: $("#topo"),
+  abas: $("#abas"),
+  comum: $("#comum"),
+  comprasEstado: $("#compras-estado"),
+  parar: $("#botao-parar"),
+  modulos: $("#modulos"),
+  mareValor: $("#mare-valor"),
+  mareAvisos: $("#mare-avisos"),
+  garimpoValor: $("#garimpo-valor"),
   caixaNota: $("#caixa-nota"),
   garimpoDica: $("#garimpo-dica"),
-  secaoFarol: $("#secao-farol"),
+  farolVazio: $("#farol-vazio"),
+  farolConteudo: $("#farol-conteudo"),
   farolDica: $("#farol-dica"),
   farolResumo: $("#farol-resumo"),
   farolMoedas: $("#farol-moedas"),
@@ -173,6 +183,7 @@ const els = {
 };
 
 const state = {
+  tab: DEFAULT_TAB,
   apiBaseUrl: "",
   urlOrigin: "none",
   example: false,
@@ -256,10 +267,34 @@ function boot() {
     renderSaleKey();
   });
   els.venda.addEventListener("close", closeSale);
-  els.caixaResumo.addEventListener("click", (event) => {
-    const button = event.target.closest("button[data-order-size]");
-    if (button) openOrderSize(button.dataset.orderSize);
+  for (const box of [els.mareValor, els.garimpoValor]) {
+    box.addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-order-size]");
+      if (button) openOrderSize(button.dataset.orderSize);
+    });
+  }
+  els.parar.addEventListener("click", () => openHalt(els.parar.dataset.kind === RESUME ? RESUME : HALT));
+  els.modulos.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-open-tab]");
+    if (button) goToTab(button.dataset.openTab, { focus: true });
   });
+  els.abas.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-tab]");
+    if (button) goToTab(button.dataset.tab);
+  });
+  els.abas.addEventListener("keydown", (event) => {
+    const next = tabFromKey(state.tab, event.key);
+    if (!next) return;
+    event.preventDefault();
+    goToTab(next, { focus: true });
+  });
+  // O endereço guarda a aba (#garimpo): dá para favoritar e o Voltar do navegador funciona.
+  window.addEventListener("hashchange", () => {
+    if (!location.hash) showTab(DEFAULT_TAB);
+    else if (tabFromHash(location.hash)) showTab(tabFromHash(location.hash));
+  });
+  // A altura do topo muda com a tela; os saltos para uma seção param logo abaixo dele.
+  new ResizeObserver(() => document.documentElement.style.setProperty("--topo", `${els.topo.offsetHeight}px`)).observe(els.topo);
   els.valorConfirmar.addEventListener("click", confirmOrderSize);
   els.valorFechar.addEventListener("click", () => els.valor.close());
   els.valor.addEventListener("close", closeOrderSize);
@@ -315,8 +350,57 @@ function boot() {
 
   renderSource();
   renderIntervals();
+  renderCommon();
+  showTab(tabFromHash(location.hash) || DEFAULT_TAB);
   setInterval(tick, 1000);
   poll(true);
+}
+
+/* ---------- abas ---------- */
+
+function goToTab(id, { focus = false } = {}) {
+  showTab(id);
+  if (tabFromHash(location.hash) !== id) location.hash = id;
+  if (focus) els.abas.querySelector(`[data-tab="${id}"]`).focus({ preventScroll: true });
+}
+
+function showTab(id) {
+  const changed = state.tab !== id;
+  state.tab = id;
+  for (const { id: tab } of TABS) {
+    const on = tab === id;
+    const button = els.abas.querySelector(`[data-tab="${tab}"]`);
+    button.setAttribute("aria-selected", String(on));
+    button.tabIndex = on ? 0 : -1;
+    $(`#painel-${tab}`).hidden = !on;
+  }
+  if (!changed) return;
+  window.scrollTo({ top: 0, behavior: "instant" });
+  // Os gráficos medem a tela ao desenhar, então só são feitos com a aba da Maré aberta.
+  if (id === "mare" && state.overview) {
+    renderPerformance();
+    const pair = pairList().find((p) => p.symbol === state.selected);
+    if (pair) drawPriceChart(pair, INTERVALS.find((i) => i.id === state.interval));
+  }
+}
+
+/** Quantidade de compras abertas e ponto de atenção ao lado do nome de cada módulo. */
+function renderTabBadges(open) {
+  const ov = state.overview;
+  const badges = tabBadges({
+    open,
+    stale: ov.positions.filter((p) => p.stale).map((p) => p.symbol),
+    brakes: activeBrakes().map((b) => b.symbol),
+    frozen: currentFarol().filter((c) => c.frozen).map((c) => c.symbol),
+  });
+  for (const [id, b] of Object.entries(badges)) {
+    const badge = els.abas.querySelector(`[data-tab="${id}"] .tab-badge`);
+    const label = [b.count ? `${formatCount(b.count)} ${b.count === 1 ? "compra aberta" : "compras abertas"}` : "", b.alert ? `atenção: ${b.alert}` : ""].filter(Boolean).join("; ");
+    badge.hidden = !label;
+    badge.dataset.alert = String(Boolean(b.alert));
+    badge.title = label;
+    badge.replaceChildren(el("span", { "aria-hidden": "true" }, b.count ? formatCount(b.count) : "!"), el("span", { class: "sr-only" }, ` (${label})`));
+  }
 }
 
 /* ---------- endereço da API ---------- */
@@ -657,6 +741,7 @@ function bandInfo(pair) {
 function renderAll() {
   renderStatus();
   renderNotices();
+  renderCommon();
   renderKpis();
   renderCaixa();
   renderPairs();
@@ -669,8 +754,12 @@ function renderAll() {
 }
 
 function renderEmpty() {
-  els.kpis.replaceChildren();
-  els.pares.replaceChildren(el("p", { class: "waiting" }, "Sem dados ainda."));
+  const waiting = () => el("p", { class: "waiting" }, "Sem dados ainda.");
+  els.kpis.replaceChildren(waiting());
+  els.modulos.replaceChildren();
+  els.pares.replaceChildren(waiting());
+  els.garimpoBolsos.replaceChildren(waiting());
+  renderCommon();
 }
 
 function renderStatus() {
@@ -686,10 +775,13 @@ function renderStatus() {
   } else {
     nodes.push(el("span", { class: "pill pill-off" }, [el("span", { class: "dot" }), `Bot parado · último sinal ${formatAgo(inst.lastSeen, now)}`]));
   }
-  nodes.push(chip(formatMode(ov.mode), "chip-accent", "i-cpu"));
+  // A versão vem antes do modo para caber sempre na tela do celular.
+  const mode = chip(formatMode(ov.mode), "chip-accent", "i-cpu");
+  if (!inst) nodes.push(mode);
   if (inst) {
     const v = versionLabel(inst);
     nodes.push(v.url ? el("span", { class: "chip", title: v.title || null }, [el("a", { href: v.url, target: "_blank", rel: "noopener" }, v.label)]) : chip(v.label, "", "", v.title));
+    nodes.push(mode);
     if (ov.online && inst.startedAt) nodes.push(chip(`rodando ${formatDuration(now - inst.startedAt) || "agora"}`, "", "i-clock"));
     if (ov.online) nodes.push(chip(`último sinal ${formatAgo(inst.lastSeen, now)}`, "", "i-pulse"));
   }
@@ -708,47 +800,75 @@ function renderNotices() {
     const when = state.lastOk ? ` Os números abaixo são de ${formatAgo(state.lastOk)}.` : "";
     out.push(notice("danger", "i-alert", "Não deu para atualizar", `${state.error.message || state.error}${when}`, ["Tentar de novo", () => poll(true)]));
   }
-  if (ov && ov.mode === "live" && !state.example) out.push(liveNotice(ov));
+  if (ov) out.push(...travasNotice(ov));
   if (ov && state.legacy) {
     out.push(notice("info", "i-info", "Modo compatível", "A API publicada ainda não tem as rotas novas, então o painel monta tudo com as rotas antigas. Os sinais de mercado, freio e CDI aparecem depois do deploy da API nova."));
   }
   if (ov && ov.instance && !ov.online && !state.example) {
     out.push(notice("warn", "i-alert", "O bot não está mandando sinal de vida", `O último heartbeat chegou ${formatAgo(ov.instance.lastSeen)}. Sem o bot no ar não entram ordens novas, e ninguém vende pelo stop.`));
   }
-  const stale = ov?.positions.filter((p) => p.stale) || [];
-  if (stale.length) {
-    out.push(notice("warn", "i-alert", `${stale.length === 1 ? "Uma posição" : `${stale.length} posições`} talvez não exista mais`, `${stale.map((p) => p.symbol).join(", ")}: ${STALE_TEXT[stale[0].staleReason] || "entrada antiga sem saída registrada."} Elas ficam fora do resultado aberto.`));
-  }
-  for (const pair of pairList()) {
-    const brake = brakeState(signalsFor(ov.signals, pair.symbol).news_brake);
-    if (brake.state === "blocking" || brake.state === "would_block") {
-      const d = brake.signal.data;
-      const what = brake.state === "blocking" ? "bloqueia compras novas" : "bloquearia compras novas (ainda só registra)";
-      out.push(notice(brake.state === "blocking" ? "danger" : "warn", "i-brake", `Freio de notícias em ${pair.symbol}: ${what}`, `${d.headline || "Notícia grave"}${d.source ? ` (${d.source})` : ""}${brake.until ? `. Solta ${formatWhen(brake.until)} se não vier outra notícia grave.` : "."}`));
-    }
-  }
   els.avisos.replaceChildren(...out);
+  // Os avisos da Maré aparecem no Resumo e na aba dela, não nas dos outros módulos.
+  for (const box of document.querySelectorAll("[data-module-notices]")) box.replaceChildren(...mareNotices());
 }
 
-/** Faixa do modo real: dinheiro de verdade, com o estado das travas e o parar tudo. */
-function liveNotice(ov) {
+/** Pares da Maré com o freio de notícias bloqueando, ou que bloquearia se não estivesse só registrando. */
+function activeBrakes() {
+  return pairList()
+    .map((pair) => ({ symbol: pair.symbol, brake: brakeState(signalsFor(state.overview.signals, pair.symbol).news_brake) }))
+    .filter((x) => x.brake.state === "blocking" || x.brake.state === "would_block");
+}
+
+function mareNotices() {
+  if (!state.overview) return [];
+  const out = [];
+  const stale = state.overview.positions.filter((p) => p.stale);
+  if (stale.length) {
+    out.push(notice("warn", "i-alert", `Maré: ${stale.length === 1 ? "uma posição" : `${stale.length} posições`} talvez não exista mais`, `${stale.map((p) => p.symbol).join(", ")}: ${STALE_TEXT[stale[0].staleReason] || "entrada antiga sem saída registrada."} Elas ficam fora do resultado aberto.`));
+  }
+  for (const { symbol, brake } of activeBrakes()) {
+    const d = brake.signal.data;
+    const what = brake.state === "blocking" ? "bloqueia compras novas" : "bloquearia compras novas (ainda só registra)";
+    out.push(notice(brake.state === "blocking" ? "danger" : "warn", "i-brake", `Freio de notícias em ${symbol}: ${what}`, `${d.headline || "Notícia grave"}${d.source ? ` (${d.source})` : ""}${brake.until ? `. Solta ${formatWhen(brake.until)} se não vier outra notícia grave.` : "."}`));
+  }
+  return out;
+}
+
+/** Aviso só quando as travas seguram as compras. O dia a dia delas fica na faixa do topo. */
+function travasNotice(ov) {
   const t = travasState(ov.signals);
-  if (!t) {
-    return notice("danger", "i-alert", "Dinheiro real", "Este é o modo real: as ordens vão para a Binance. O bot real ainda não mandou o estado das travas.", ["Parar tudo", () => openHalt(HALT)]);
+  const id = buyingState(t).id;
+  if (id === "paused") {
+    return [notice("danger", "i-alert", "Compras paradas nos três módulos", `Nenhuma compra nova sai; as vendas continuam.${t.pausedWhy ? ` Motivo: ${t.pausedWhy}.` : ""} Para voltar, use Retomar no topo.`)];
   }
-  const day = [
-    `Hoje comprou ${formatMoney(t.bought, "BRL")}${t.maxDailyBuy != null ? ` de ${formatMoney(t.maxDailyBuy, "BRL")}` : ""}`,
-    `resultado das vendas ${formatMoney(t.realized, "BRL", { signed: true })}${t.dailyLoss != null ? ` (para em ${formatMoney(-t.dailyLoss, "BRL")})` : ""}`,
-    t.maxOrder != null ? `cada compra até ${formatMoney(t.maxOrder, "BRL")}` : "",
-  ].filter(Boolean).join(", ") + ".";
-  if (t.paused) {
-    const why = t.pausedWhy ? `Motivo: ${t.pausedWhy}.` : "";
-    return notice("danger", "i-alert", "Dinheiro real · compras paradas", `Nenhuma compra nova sai; as vendas continuam. ${why} ${day}`, ["Retomar", () => openHalt(RESUME)]);
+  if (id === "loss") {
+    return [notice("warn", "i-alert", "Perda do dia no limite", "As compras dos três módulos param até amanhã; as vendas continuam.")];
   }
-  if (t.lossLocked) {
-    return notice("warn", "i-alert", "Dinheiro real · perda do dia no limite", `As compras param até amanhã; as vendas continuam. ${day}`, ["Parar tudo", () => openHalt(HALT)]);
-  }
-  return notice("warn", "i-alert", "Dinheiro real", `As ordens vão para a Binance. ${day}`, ["Parar tudo", () => openHalt(HALT)]);
+  return [];
+}
+
+/** Faixa do topo, igual em todas as abas: caixa do bot, saldo na Binance, travas do dia e Parar tudo. */
+function renderCommon() {
+  const signals = state.overview?.signals || [];
+  const t = travasState(signals);
+  const c = currentCaixa();
+  const acct = t?.account;
+  const q = "BRL";
+  const fact = (label, value, detail, cls = "", title = "") =>
+    el("div", { title: title || null }, [
+      el("dt", {}, label),
+      el("dd", {}, [el("strong", { class: cls }, value), detail ? el("small", {}, ` ${detail}`) : null]),
+    ]);
+  els.comum.replaceChildren(
+    fact("Caixa do bot", c ? formatMoney(c.cash, q) : "—", c ? `de ${formatMoney(c.capital, q)}` : "", c?.cash < 0 ? "loss" : "", "Quanto o bot ainda pode gastar em compras, somando os três módulos. Ele nunca passa do teto nem do saldo livre da conta."),
+    fact("Na Binance", acct ? formatMoney(acct.free, acct.quote) : "—", acct ? "livres" : "", "", acct ? `Saldo da sua conta spot, lido pelo bot${acct.at ? ` ${formatAgo(acct.at)}` : ""}. Total estimado: ${formatMoney(acct.total, acct.quote)}.` : "O saldo da conta aparece aqui quando o bot real mandar a primeira leitura."),
+    fact("Comprou hoje", t ? formatMoney(t.bought, q) : "—", t?.maxDailyBuy != null ? `de ${formatMoney(t.maxDailyBuy, q)}` : "", "", "Compras de hoje dos três módulos contra o teto do dia."),
+    fact("Vendas de hoje", t ? formatMoney(t.realized, q, { signed: true }) : "—", t?.dailyLoss != null ? `para em ${formatMoney(-t.dailyLoss, q)}` : "", tone(t?.realized), "Resultado das vendas de hoje. Ao chegar no limite de perda, as compras param até amanhã."),
+  );
+  const buying = buyingState(t);
+  els.comprasEstado.replaceChildren(chip(buying.label, buying.tone ? `chip-${buying.tone}` : ""));
+  els.parar.dataset.kind = buying.id === "paused" ? RESUME : HALT;
+  els.parar.textContent = buying.id === "paused" ? "Retomar" : "Parar tudo";
 }
 
 function openReadKey() {
@@ -780,11 +900,11 @@ function openHalt(kind) {
   els.travasPalavraRotulo.textContent = `Digite ${halt ? HALT_CONFIRM_WORD : RESUME_CONFIRM_WORD} para confirmar.`;
   els.travasPalavra.value = "";
   els.travasConfirmar.textContent = halt ? "Parar tudo" : "Retomar";
-  els.travasConfirmar.disabled = false;
+  els.travasConfirmar.disabled = state.example;
   els.travasFechar.textContent = "Cancelar";
   els.travasChaveCampo.hidden = Boolean(readCommandKey());
   els.travasEstado.textContent = state.halt.sent ? "Este pedido já foi enviado. Confirmar de novo só pergunta pelo mesmo pedido." : "";
-  setHaltError("");
+  setHaltError(state.example ? "Estes são dados de exemplo: o pedido só funciona com a API de verdade." : "");
   els.travas.showModal();
 }
 
@@ -795,7 +915,7 @@ function setHaltError(message) {
 
 async function confirmHalt() {
   const h = state.halt;
-  if (!h || h.done) return;
+  if (!h || h.done || state.example) return;
   setHaltError("");
   const word = h.kind === HALT ? HALT_CONFIRM_WORD : RESUME_CONFIRM_WORD;
   if (els.travasPalavra.value.trim().toUpperCase() !== word) {
@@ -895,6 +1015,8 @@ function renderKpis() {
   const mo = sum.month;
   const monthName = monthLabel(mo.key);
   renderModuleKpis(sum, q, monthName);
+  renderModuleCards(sum, q, monthName);
+  renderTabBadges(sum.open);
   const monthTitle = `Trades fechados de ${monthName}, do dia 1 até agora (horário de Brasília). Desde o começo: ${formatMoney(sum.closed.net, q, { signed: true })}.`;
 
   if (!sum.hasGarimpo && !sum.hasFarol) {
@@ -1122,6 +1244,40 @@ function renderModuleKpis(sum, q, monthName) {
   els.garimpoResumo.replaceChildren(...(sum.hasGarimpo ? moduleKpis(sum.modules.garimpo, q, monthName, "garimpo") : []));
 }
 
+/** Aba Resumo: um cartão por módulo com o essencial e o botão que abre a aba dele. */
+function renderModuleCards(sum, q, monthName) {
+  const c = currentCaixa();
+  const money = (v) => formatMoney(v, q, { signed: true });
+  const cards = [
+    { id: "mare", name: "Maré", what: "Média longa diária", on: true, invested: c?.mareInvested, open: ["posição aberta", "posições abertas"] },
+    { id: "garimpo", name: "Garimpo", what: "Compra quedas grandes", on: sum.hasGarimpo, invested: c?.garimpoInvested, open: ["fatia aberta", "fatias abertas"] },
+    { id: "farol", name: "Farol", what: "Compras curtas, decididas por você", on: sum.hasFarol, invested: c?.farolInvested, open: ["compra aberta", "compras abertas"] },
+  ];
+  els.modulos.replaceChildren(
+    ...cards.map(({ id, name, what, on, invested, open }) => {
+      const m = sum.modules[id];
+      const colored = (v) => el("span", { class: tone(v) }, money(v));
+      return el("article", { class: "pair pocket" }, [
+        el("div", { class: "pair-head" }, [
+          el("span", { class: "pair-name" }, [el("strong", {}, name), el("span", {}, what)]),
+          on ? el("span", { class: "pair-price" }, [el("strong", { class: tone(m.month.net) }, money(m.month.net)), el("span", { class: "faint" }, monthName)]) : null,
+        ]),
+        on
+          ? factList([
+              ["Aplicado agora", invested != null ? formatMoney(invested, q) : "—"],
+              ["Aberto", `${formatCount(m.open.count)} ${m.open.count === 1 ? open[0] : open[1]}`],
+              ["Resultado aberto", !m.open.count ? "—" : m.open.priced ? colored(m.open.pnl) : "buscando preço"],
+              ["Hoje", colored(m.today.net)],
+              ["Já fechado", colored(sum.closed[id])],
+              ["Última atividade", m.last ? formatAgo(m.last) : "—"],
+            ])
+          : el("p", { class: "waiting" }, `O bot ainda não mandou o ${name}.`),
+        el("button", { type: "button", class: "button button-ghost button-small", "data-open-tab": id }, `Abrir ${name}`),
+      ]);
+    }),
+  );
+}
+
 /* ---------- Garimpo ---------- */
 
 function garimpoPrices() {
@@ -1138,8 +1294,12 @@ function garimpoPrices() {
 function renderGarimpo() {
   const ov = state.overview;
   if (!ov) return;
+  // A Maré usa o mesmo sinal de avisos do Garimpo, com tipo próprio.
+  const avisos = splitAvisos(avisoRows(state.avisoTimeline));
+  els.mareAvisos.replaceChildren(avisoTable(avisos.mare.slice(0, 100), "Nenhum aviso ainda. O bot avisa quando o preço chega perto da linha de compra da Maré."));
   const pockets = shownPockets(ov.signals);
   if (!pockets.length) {
+    state.pockets = [];
     els.garimpoResumo.replaceChildren();
     els.garimpoBolsos.replaceChildren(el("p", { class: "waiting" }, state.legacy ? "Este modo da API não mostra o Garimpo." : "O bot ainda não mandou o Garimpo. Os bolsos aparecem depois da primeira vela diária com o módulo ligado."));
     els.garimpoTransacoes.replaceChildren();
@@ -1150,14 +1310,14 @@ function renderGarimpo() {
   els.garimpoBolsos.replaceChildren(...pockets.map(pocketCard));
   const trades = garimpoTrades(state.garimpoTimeline).slice(0, 200);
   els.garimpoTransacoes.replaceChildren(transactionTable(garimpoRows(trades, pockets), "Nenhuma compra ou venda do Garimpo ainda."));
-  els.garimpoAvisos.replaceChildren(avisoTable(avisoRows(state.avisoTimeline).slice(0, 100)));
+  els.garimpoAvisos.replaceChildren(avisoTable(avisos.garimpo.slice(0, 100)));
 }
 
 const AVISO_HEAD = ["Quando", "Par", "Tipo", "Aviso", "Visão da IA", "Entrega"];
 const AI_TONE = { comprar: "chip-up", vender: "chip-down", esperar: "chip-flat", segurar: "chip-flat" };
 
-/** Avisos do Garimpo e da Maré, do mais novo para o mais antigo, com a visão da IA. */
-function avisoTable(rows, empty = "Nenhum aviso ainda. O bot avisa quando a moeda passa de um nível de queda desde a venda ou de alta da fatia, e quando chega perto da linha de compra da Maré.") {
+/** Avisos de um módulo, do mais novo para o mais antigo, com a visão da IA. */
+function avisoTable(rows, empty = "Nenhum aviso ainda. O bot avisa quando a moeda passa de um nível de queda desde a venda ou de alta da fatia.") {
   const head = el("thead", {}, el("tr", {}, AVISO_HEAD.map((h) => el("th", { scope: "col" }, h))));
   const body = rows.map((r) => {
     const ai = r.aiView
@@ -1247,8 +1407,13 @@ function currentFarol() {
 
 function renderFarol() {
   const coins = currentFarol();
-  els.secaoFarol.hidden = !coins.length;
-  if (!coins.length) return;
+  els.farolVazio.hidden = coins.length > 0;
+  els.farolConteudo.hidden = !coins.length;
+  if (!coins.length) {
+    els.farolVazio.textContent = state.legacy ? "Este modo da API não mostra o Farol." : "O bot ainda não mandou o Farol. As moedas aparecem quando o módulo estiver ligado.";
+    els.farolDica.textContent = "Módulo de compras curtas, decididas por você.";
+    return;
+  }
   const q = quoteOf(coins[0].symbol) || "BRL";
   const money = farolMoney(coins);
   const first = coins[0];
@@ -1457,39 +1622,27 @@ function currentCaixa() {
 
 function renderCaixa() {
   const c = currentCaixa();
-  els.secaoCaixa.hidden = !c;
   const pockets = state.overview && !state.legacy ? shownPockets(state.overview.signals) : [];
   const slice = c?.garimpoSlice ?? pockets.find((p) => p.sliceQuote != null)?.sliceQuote;
   els.garimpoDica.textContent = c || slice != null
     ? `Módulo de quedas, com fatias separadas da Maré e dinheiro do caixa comum. Compra uma fatia de ${slice != null ? formatMoney(slice, "BRL") : "valor fixo"} quando o preço fica 40% abaixo da máxima de 90 dias (até 3 fatias) e vende cada fatia quando ela dobra (+100%).`
     : "Módulo de quedas, com dinheiro próprio e separado da Maré. Compra 1/3 do bolso quando o preço fica 40% abaixo da máxima de 90 dias (até 3 fatias) e vende cada fatia quando ela dobra (+100%).";
   if (!c) {
-    els.caixaResumo.replaceChildren();
+    els.mareValor.replaceChildren();
+    els.garimpoValor.replaceChildren();
     els.caixaNota.textContent = "";
     return;
   }
   const q = "BRL";
-  const free = Math.max(0, Math.min(100, (c.cash / c.capital) * 100));
-  const count = (n, one, many) => `${formatCount(n)} ${n === 1 ? one : many}`;
-  const sizeButton = (module) =>
-    el("button", { type: "button", class: "button button-ghost button-small", "data-order-size": module, disabled: state.example ? "" : null, title: state.example ? "Só funciona com a API de verdade." : null }, "Trocar valor");
+  const sizeLine = (label, value, module, title) => [
+    el("span", { title }, [`${label}: `, el("strong", { class: "mono" }, value != null ? formatMoney(value, q) : "—")]),
+    el("button", { type: "button", class: "button button-ghost button-small", "data-order-size": module, disabled: state.example ? "" : null, title: state.example ? "Só funciona com a API de verdade." : null }, "Trocar valor"),
+  ];
+  els.mareValor.replaceChildren(...sizeLine("Cada compra", c.mareOrder, "mare", "Valor fixo de cada compra nova da Maré. O que já está aberto fica como está."));
+  els.garimpoValor.replaceChildren(...sizeLine("Cada fatia", c.garimpoSlice, "garimpo", "Valor fixo de cada fatia nova do Garimpo. O que já está aberto fica como está."));
   const live = state.overview?.mode === "live";
-  // Bot sem o Farol não manda o campo nem o sinal: o card não aparece.
-  const farolIn = c.farolInvested ?? (state.overview.signals.some((s) => s.kind === FAROL_KIND) ? 0 : null);
-  const acct = live ? travasState(state.overview.signals)?.account : null;
-  const accountKpi = acct
-    ? kpi("i-coins", "Na Binance", formatMoney(acct.free, acct.quote), "", `livres em reais${acct.total > acct.free + 0.005 ? ` · total estimado ${formatMoney(acct.total, acct.quote)}` : ""}`, null, "",
-      `Saldo da sua conta spot, lido pelo bot${acct.at ? ` ${formatAgo(acct.at)}` : ""}. O bot só usa até ${formatMoney(c.capital, q)}; o resto ele não mexe.${acct.locked > 0 ? ` Travado em ordens: ${formatMoney(acct.locked, acct.quote)}.` : ""}`)
-    : null;
-  els.caixaResumo.replaceChildren(
-    ...(accountKpi ? [accountKpi] : []),
-    kpi("i-coins", live ? "Caixa do bot" : "Livre agora", formatMoney(c.cash, q), c.cash < 0 ? "loss" : "", live ? `livres, de até ${formatMoney(c.capital, q)} que o bot pode usar` : `de ${formatMoney(c.capital, q)} no caixa`, free, "", live ? "Quanto o bot ainda pode gastar em compras. Ele nunca passa do teto nem do saldo livre da conta." : "Dinheiro que ainda pode comprar. A barra mostra quanto do caixa está livre."),
-    kpi("i-wave", "Na Maré", formatMoney(c.mareInvested, q), "", c.mareCount ? count(c.mareCount, "posição aberta", "posições abertas") : "Nenhuma posição aberta", null, "", "Quanto custaram as posições abertas da Maré."),
-    kpi("i-entry", "No Garimpo", formatMoney(c.garimpoInvested, q), "", c.garimpoCount ? count(c.garimpoCount, "fatia aberta", "fatias abertas") : "Nenhuma fatia aberta", null, "", "Quanto custaram as fatias abertas do Garimpo."),
-    ...(farolIn != null ? [kpi("i-flag", "No Farol", formatMoney(farolIn, q), "", c.farolCount ? "compras abertas e sobras de lote" : "Nenhuma compra aberta", null, "", "Quanto custou o que o Farol tem agora, contando a sobra de lote das vendas.")] : []),
-    kpi("i-check", "Cada compra da Maré", c.mareOrder != null ? formatMoney(c.mareOrder, q) : "—", "", sizeButton("mare"), null, "", "Valor fixo de cada compra nova da Maré. O que já está aberto fica como está."),
-    kpi("i-check", "Cada fatia do Garimpo", c.garimpoSlice != null ? formatMoney(c.garimpoSlice, q) : "—", "", sizeButton("garimpo"), null, "", "Valor fixo de cada fatia nova do Garimpo. O que já está aberto fica como está."),
-  );
+  const travas = live ? travasState(state.overview.signals) : null;
+  const acct = travas?.account;
   const parts = [];
   if (c.lastSkip?.needed != null) {
     parts.push(`Última compra pulada: ${MODULE_NAMES[c.lastSkip.module] || c.lastSkip.module} ${c.lastSkip.symbol} precisava de ${formatMoney(c.lastSkip.needed, q)} e o caixa tinha ${formatMoney(c.lastSkip.cash ?? 0, q)}${c.lastSkip.at ? ` (${formatAgo(c.lastSkip.at)})` : ""}.`);
@@ -1499,12 +1652,14 @@ function renderCaixa() {
   }
   parts.push(`Resultado que já voltou ao caixa: ${formatMoney(c.realized, q, { signed: true })}.`);
   if (live && acct) {
-    parts.push(`Na Binance há ${formatMoney(acct.free, acct.quote)} livres em reais; o bot só usa até ${formatMoney(c.capital, q)}.`);
+    parts.push(`Na Binance há ${formatMoney(acct.free, acct.quote)} livres em reais${acct.total > acct.free + 0.005 ? ` (total estimado ${formatMoney(acct.total, acct.quote)})` : ""}; o bot só usa até ${formatMoney(c.capital, q)}.`);
+    if (acct.locked > 0) parts.push(`Travado em ordens: ${formatMoney(acct.locked, acct.quote)}.`);
     if (acct.unpriced > 0) parts.push(`${formatCount(acct.unpriced)} ${acct.unpriced === 1 ? "moeda ficou" : "moedas ficaram"} fora do total por falta de preço em reais.`);
     if (acct.at) parts.push(`Saldo lido ${formatAgo(acct.at)}.`);
   } else if (live) {
     parts.push("O saldo da conta aparece aqui quando o bot real mandar a primeira leitura.");
   }
+  if (travas?.maxOrder != null) parts.push(`Cada compra vai até ${formatMoney(travas.maxOrder, q)}.`);
   if (c.at) parts.push(`Caixa atualizado ${formatAgo(c.at)}.`);
   els.caixaNota.textContent = parts.join(" ");
 }
@@ -2171,6 +2326,7 @@ async function loadChart({ quiet = false } = {}) {
 }
 
 async function drawPriceChart(pair, spec) {
+  if (state.tab !== "mare") return; // desenha ao abrir a aba
   const pc = paletteColors();
   const candles = state.chartCandles;
   if (!candles?.length) {
@@ -2180,6 +2336,7 @@ async function drawPriceChart(pair, spec) {
   }
   els.graficoVazio.hidden = true;
   const LW = await ensureCharts();
+  if (state.tab !== "mare") return;
   if (!charts.price) {
     const chart = LW.createChart(els.grafico, baseChartOptions(LW));
     charts.price = {
@@ -2264,7 +2421,9 @@ async function renderPerformance() {
   renderBars(els.motivos, ov.reasons.map((r) => ({ label: formatCloseReason(r.reason) === "—" ? "Sem motivo" : formatCloseReason(r.reason), icon: reasonIcon(r.reason), totals: r.totals })), q);
   renderBars(els.porPar, ov.pairs.filter((p) => p.totals.closed).map((p) => ({ label: `${p.symbol}${p.market ? ` · ${formatMarket(p.market)}` : ""}`, icon: "i-coins", totals: p.totals })), q);
 
+  if (state.tab !== "mare") return; // desenha ao abrir a aba
   const LW = await ensureCharts();
+  if (state.tab !== "mare") return;
   if (!charts.equity) {
     const chart = LW.createChart(els.curva, baseChartOptions(LW, { handleScroll: false, handleScale: false }));
     charts.equity = { chart, series: chart.addSeries(LW.BaselineSeries, { baseValue: { type: "price", price: 0 }, topLineColor: pc.gain, topFillColor1: withAlpha(pc.gain, 0.28), topFillColor2: withAlpha(pc.gain, 0.02), bottomLineColor: pc.loss, bottomFillColor1: withAlpha(pc.loss, 0.02), bottomFillColor2: withAlpha(pc.loss, 0.28), lineWidth: 2, priceLineVisible: false }) };
