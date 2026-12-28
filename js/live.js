@@ -998,3 +998,9 @@ export function avisoRows(items, kind = AVISO_KIND) {
   }
   return rows.sort((a, b) => (b.at?.getTime() ?? 0) - (a.at?.getTime() ?? 0));
 }
+
+/** Separa os avisos por aba: os da Maré vêm no mesmo sinal dos do Garimpo, com tipo começando em `mare`. */
+export function splitAvisos(rows) {
+  const isMare = (r) => r.type.startsWith("mare");
+  return { mare: rows.filter(isMare), garimpo: rows.filter((r) => !isMare(r)) };
+}
