@@ -1,10 +1,17 @@
-# Roda os testes do painel em todo push e em todo pull request.
+# Roda os testes do painel em todo pull request e na main, menos quando só muda documentação.
 name: Testes
 
 on:
   pull_request:
+    paths-ignore: ["**.md"]
   push:
     branches: ["main"]
+    paths-ignore: ["**.md"]
+
+# Um commit novo no mesmo pull request cancela o run anterior. Na main nada é cancelado.
+concurrency:
+  group: testes-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   test:
