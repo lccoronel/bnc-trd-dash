@@ -91,6 +91,9 @@ a { color: var(--accent); }
 .panel { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); }
 .section { scroll-margin-top: calc(var(--topo, 160px) + 12px); }
 .size-line { margin: 0; display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 0.88rem; }
+.bnb-sizes { display: flex; flex-wrap: wrap; gap: 10px 28px; margin: 14px 0 8px; }
+#bnb-aviso:not(:empty) { margin-bottom: 12px; }
+.leftover { display: block; color: var(--faint); font-size: 0.78rem; }
 .size-line:empty { display: none; }
 .size-line strong { color: var(--text); font-weight: 500; }
 .bar-title { display: flex; align-items: center; gap: 10px; }
@@ -302,6 +305,7 @@ details.card > summary { cursor: pointer; font-weight: 800; }
 .range-bar .gain-part { background: var(--gain); opacity: 0.75; margin-left: auto; }
 .tx-wrap { max-height: 460px; }
 table.tx { min-width: 860px; }
+table.tx-bnb { min-width: 660px; }
 .tx .chip-side { font-size: 0.7rem; padding: 2px 8px; }
 .tx tr.tx-open td { background: color-mix(in srgb, var(--accent) 5%, transparent); }
 #mare-transacoes, #garimpo-transacoes, #farol-transacoes { margin-top: 4px; }

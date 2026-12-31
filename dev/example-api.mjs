@@ -104,8 +104,8 @@ function timelineBody(url, empty) {
   const sorted = [...all].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at) || b.id.localeCompare(a.id));
   const items = sorted.filter((item) => {
     if (kinds.length && !kinds.includes(item.kind)) return false;
-    // Como a API: sem kinds, o garimpo e o farol ficam de fora.
-    if (!kinds.length && ["garimpo", "garimpo_aviso", "farol", "farol_aviso"].includes(item.kind)) return false;
+    // Como a API: sem kinds, o garimpo, o farol e o bnb ficam de fora.
+    if (!kinds.length && ["garimpo", "garimpo_aviso", "farol", "farol_aviso", "bnb"].includes(item.kind)) return false;
     if (symbol && item.symbol !== symbol) return false;
     const t = Date.parse(item.occurred_at);
     if (after && !(t > Date.parse(after))) return false;

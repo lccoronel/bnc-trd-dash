@@ -71,6 +71,7 @@ export function farolCoin(signal, price = null) {
     // A sobra do lote conta no dinheiro da moeda: a próxima compra gasta o resto.
     buyValue: Math.max(0, Math.floor((budget - residueCost) * 100 + 1e-6) / 100),
     residueCost,
+    residueQty,
     residueValue: mark != null ? residueQty * mark : null,
     riseLevels: levels(d.rise_levels),
     dropLevels: levels(d.drop_levels),
@@ -154,6 +155,9 @@ export function farolTrades(items) {
       fee: num(t.fee_quote),
       pnl: side === "sell" ? num(t.pnl_quote) ?? 0 : null,
       pct: side === "sell" ? num(t.net_pct) : null,
+      // O livro do sinal já é o de depois da ordem: o que sobrou da venda fica guardado.
+      residueQty: side === "sell" ? num(signal.data?.residue_quantity) ?? 0 : 0,
+      residueCost: side === "sell" ? num(signal.data?.residue_cost_quote) ?? 0 : 0,
     });
   }
   return [...byId.values()].sort((a, b) => (b.at?.getTime() ?? 0) - (a.at?.getTime() ?? 0) || b.key.localeCompare(a.key));

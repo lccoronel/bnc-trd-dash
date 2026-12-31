@@ -6,7 +6,8 @@
  * mercado, freio de notícias e CDI), para a tela já ter onde mostrá-los.
  * O Garimpo (módulo de quedas) tem bolsos inventados em BTC e ETH, com
  * fatias abertas e uma já vendida, separados da Maré. O Farol tem uma compra
- * aberta em BTC, uma venda no alvo em ETH e nada aberto em SOL.
+ * aberta em BTC, uma venda no alvo em ETH e nada aberto em SOL. O BNB tem uma
+ * reposição e a taxa de algumas ordens.
  */
 import { band, sma, PLAN_DEFAULTS } from "./chart-math.js";
 import { brasiliaDayKey } from "./explain.js";
@@ -281,20 +282,27 @@ export function sampleGarimpo(now = new Date()) {
     let realized = 0;
     let fees = 0;
     let closedSlices = 0;
+    let residueQty = 0;
+    let residueCost = 0;
     const events = [];
     for (const c of plan.closed) {
       const slice = buy(c.ago, c.factor, GARIMPO_SLICE);
       const soldAt = garimpoDay(now, c.soldAgo);
       const sellPrice = slice.target * 1.01;
-      const value = slice.quantity * sellPrice;
-      const sellFee = value * fee;
-      const pnl = value - sellFee - slice.cost;
+      // A venda anda em lotes: o que não coube fica guardado com o custo dele.
+      const sold = Math.floor(slice.quantity * 1e4) / 1e4;
+      residueQty += slice.quantity - sold;
+      const leftCost = (slice.cost * (slice.quantity - sold)) / slice.quantity;
+      residueCost += leftCost;
+      const sellFee = sold * sellPrice * fee;
+      const value = sold * sellPrice - sellFee;
+      const pnl = value - (slice.cost - leftCost);
       fees += slice.fee + sellFee;
       realized += pnl;
       cash += pnl;
       closedSlices += 1;
       events.push({ at: slice.opened, trade: { side: "buy", slice_id: slice.id, price: slice.price.toFixed(2), quantity: slice.quantity.toFixed(8), value_quote: slice.cost.toFixed(2), fee_quote: slice.fee.toFixed(2) } });
-      events.push({ at: soldAt, trade: { side: "sell", slice_id: slice.id, price: sellPrice.toFixed(2), quantity: slice.quantity.toFixed(8), value_quote: value.toFixed(2), fee_quote: sellFee.toFixed(2), pnl_quote: pnl.toFixed(2), held_days: c.ago - c.soldAgo } });
+      events.push({ at: soldAt, trade: { side: "sell", slice_id: slice.id, price: sellPrice.toFixed(2), quantity: sold.toFixed(8), residue_quantity: (slice.quantity - sold).toFixed(8), residue_cost_quote: leftCost.toFixed(4), value_quote: value.toFixed(2), fee_quote: sellFee.toFixed(2), pnl_quote: pnl.toFixed(2), held_days: c.ago - c.soldAgo } });
     }
     const open = [];
     for (const o of plan.slices) {
@@ -342,6 +350,7 @@ export function sampleGarimpo(now = new Date()) {
         cdi_total_quote: "0",
         fees_quote: fees.toFixed(2),
         closed_slices: closedSlices,
+        ...(residueQty > 0 ? { residue_quantity: residueQty.toFixed(8), residue_cost_quote: residueCost.toFixed(4) } : {}),
         brake_would_block: false,
         slices: open.map((s) => ({
           id: s.id,
@@ -411,6 +420,49 @@ export function sampleFarol(now = new Date()) {
     aviso("SOLBRL", 1, 50, { type: "queda", level_pct: "-3", price: mark.SOLBRL.toFixed(2), change_pct: "-3.1", downtrend: true, ai_status: "indisponivel", text: "Farol: SOL caiu 3,1% desde o pico" }),
   ];
   return { signals: latest, timeline: [...latest, ...past, ...avisos], holds: [{ module: "farol", symbol: "BTCBRL", ref: "f1", cost_quote: String(budget), at: at(20) }], realized: pnl };
+}
+
+/** Reserva de BNB de exemplo: uma reposição e a taxa das ordens dos três módulos. */
+export function sampleBnb(now = new Date()) {
+  const price = 3480;
+  const rate = 0.00075;
+  const txs = [
+    { hours: 90, module: "farol", symbol: "ETHBRL", side: "buy", order: 66.66 },
+    { hours: 52, type: "topup", module: "bnb", symbol: "BNBBRL", side: "buy", order: 20 },
+    { hours: 30, module: "farol", symbol: "ETHBRL", side: "sell", order: 73.39 },
+    { hours: 26, module: "mare", symbol: "BTCBRL", side: "buy", order: 299.4 },
+    { hours: 20, module: "farol", symbol: "BTCBRL", side: "buy", order: 66.66 },
+    { hours: 6, module: "garimpo", symbol: "ETHBRL", side: "buy", order: 398.7 },
+  ];
+  let feesBnb = 0;
+  let fees = 0;
+  let topups = 0;
+  let balance = 0.0021;
+  const signal = (seq, at, data) => ({
+    id: `bnb-exemplo-${seq}`, kind: "bnb", occurred_at: at, symbol: "", mode: "live",
+    data: {
+      enabled: true, burn: "on", min_quote: "5", buy_quote: "20", balance_bnb: balance.toFixed(8), balance_quote: (balance * price).toFixed(2), price_quote: String(price), checked_at: at,
+      reserve_quote: topups ? (topups - fees).toFixed(2) : "0", topups_today: 0, max_topups_day: 2, fees_total_bnb: feesBnb.toFixed(8), fees_total_quote: fees.toFixed(4), topups_total_quote: topups.toFixed(2), ...data,
+    },
+  });
+  const timeline = txs.map((t, i) => {
+    const at = new Date(now.getTime() - t.hours * 3600 * 1000).toISOString();
+    const topup = t.type === "topup";
+    const value = topup ? t.order : t.order * rate;
+    const quantity = value / price;
+    if (topup) {
+      topups += value;
+      balance += quantity;
+    } else {
+      fees += value;
+      feesBnb += quantity;
+      balance -= quantity;
+    }
+    const tx = { type: topup ? "topup" : "fee", module: t.module, symbol: t.symbol, side: t.side, order_id: `exemplo-${i + 1}`, quantity_bnb: quantity.toFixed(8), value_quote: value.toFixed(4), price_quote: String(price), order_quote: String(t.order), executed_at: at };
+    return signal(i + 1, at, { event: tx.type, tx });
+  });
+  const latest = signal(txs.length + 1, new Date(now.getTime() - 4 * 60 * 1000).toISOString(), { event: "status" });
+  return { signals: [latest], timeline: [latest, ...timeline], reserve: topups - fees };
 }
 
 /** Visão geral e linha do tempo de exemplo, no formato das rotas novas. */
@@ -512,7 +564,7 @@ export function sampleLive(now = new Date()) {
       kind: "mare",
       occurred_at: new Date(now.getTime() - 2 * 60 * 60 * 1000).toISOString(),
       symbol: sold.symbol,
-      data: { action: "manual_sell", signal: "none", position: "cash", await_cross: true, price: "1", note: "Exemplo: venda manual pelo painel" },
+      data: { action: "manual_sell", signal: "none", position: "cash", await_cross: true, price: "1", residue_quantity: "0.00006", residue_cost_quote: "0.71", note: "Exemplo: venda manual pelo painel" },
     });
   }
 
@@ -524,7 +576,10 @@ export function sampleLive(now = new Date()) {
     .map((s) => ({ module: "mare", symbol: s.symbol, cost_quote: (s.position.qty * s.position.price).toFixed(2), at: new Date(s.position.at * 1000).toISOString() }));
   const farol = sampleFarol(now);
   signals.push(...farol.signals);
-  const holds = [...mareHolds, ...garimpo.holds, ...farol.holds];
+  const bnb = sampleBnb(now);
+  signals.push(...bnb.signals);
+  const bnbHolds = [{ module: "bnb", symbol: "BNBBRL", ref: "reserva", cost_quote: bnb.reserve.toFixed(2), at: new Date(now.getTime() - 52 * 3600 * 1000).toISOString() }];
+  const holds = [...mareHolds, ...garimpo.holds, ...farol.holds, ...bnbHolds];
   const sum = (list) => list.reduce((t, h) => t + Number(h.cost_quote), 0);
   const invested = sum(holds);
   signals.push({
@@ -541,6 +596,7 @@ export function sampleLive(now = new Date()) {
       mare_invested_quote: sum(mareHolds).toFixed(2),
       garimpo_invested_quote: sum(garimpo.holds).toFixed(2),
       farol_invested_quote: sum(farol.holds).toFixed(2),
+      bnb_invested_quote: sum(bnbHolds).toFixed(2),
       realized_pnl_quote: (garimpo.realized + farol.realized).toFixed(2),
       cdi_total_quote: "0.84",
       mare_order_quote: PER_PAIR.toFixed(2),
@@ -607,9 +663,10 @@ export function sampleLive(now = new Date()) {
       market: e.market,
       [e.type]: e,
     })),
-    ...signals.filter((s) => !["garimpo", "mare", "farol", "travas"].includes(s.kind)).map((s) => ({ ...s, mode: "live" })),
+    ...signals.filter((s) => !["garimpo", "mare", "farol", "travas", "bnb"].includes(s.kind)).map((s) => ({ ...s, mode: "live" })),
     ...garimpo.timeline,
     ...farol.timeline,
+    ...bnb.timeline,
     ...sampleAvisos(now),
   ].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at) || (a.id < b.id ? 1 : -1));
 

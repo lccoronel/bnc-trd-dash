@@ -190,21 +190,28 @@ export function sellRequestBody({ kind = GARIMPO_SELL, mode, symbol, sliceId }) 
   return { kind: GARIMPO_SELL, mode, symbol, slice_id: sliceId, confirm: true };
 }
 
-/** Pedido que troca o valor de cada compra nova de um módulo (mare ou garimpo). */
+/** Pedido que troca o valor de cada compra nova (mare ou garimpo) ou da reserva de BNB (bnb_min ou bnb_buy). */
 export function orderSizeRequestBody({ mode, module, value }) {
   return { kind: ORDER_SIZE, mode, module, value_quote: Math.round(Number(value) * 100) / 100, confirm: true };
 }
 
 /**
  * Confere o valor digitado. Devolve o número ou uma mensagem de erro.
- * `max` é o valor do caixa comum.
+ * `max` é o valor do caixa comum. Na reserva de BNB, `range` traz os limites
+ * dela e o outro valor, que tem de ficar acima ou abaixo deste.
  */
-export function checkOrderSize(raw, max) {
+export function checkOrderSize(raw, max, range = null) {
   const t = String(raw ?? "").trim().replace(/^R\$\s*/i, "");
   // "1.250,50" (jeito brasileiro) ou "1250.5" (campo numérico do navegador).
   const value = Number(t.includes(",") ? t.replace(/\./g, "").replace(",", ".") : t);
   if (!t || !Number.isFinite(value)) return { error: "Digite um valor em reais." };
-  if (value < MIN_ORDER_QUOTE) return { error: `O mínimo é R$ ${MIN_ORDER_QUOTE},00.` };
+  if (range) {
+    if (value < range.min) return { error: `O mínimo é ${brl(range.min)}.` };
+    if (value > range.max) return { error: `O máximo é ${brl(range.max)}.` };
+    if (range.below != null && value >= range.below) return { error: `Precisa ser menor que o valor de cada reposição (${brl(range.below)}).` };
+    if (range.above != null && value <= range.above) return { error: `Precisa ser maior que o valor que dispara a reposição (${brl(range.above)}).` };
+  }
+  if (!range && value < MIN_ORDER_QUOTE) return { error: `O mínimo é R$ ${MIN_ORDER_QUOTE},00.` };
   if (max != null && value > max) return { error: "O valor passa do caixa comum." };
   return { value: Math.round(value * 100) / 100 };
 }
