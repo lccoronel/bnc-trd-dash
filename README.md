@@ -125,14 +125,12 @@ Todos os horários exibidos usam `America/Sao_Paulo`.
 
 O site publicado fica em `https://lccoronel.github.io/bnc-trd-dash/`.
 
-O arquivo `.github/workflows/pages.yml` sobe o site quando a `main` recebe mudança em `index.html`, `css/` ou `js/`. O Pages precisa usar GitHub Actions como origem:
+O GitHub Pages publica direto da `main`, sem workflow no repositório. A configuração fica em **Settings → Pages → Build and deployment**:
 
-1. No repositório, abra **Settings → Pages**.
-2. Em **Build and deployment**, escolha **Source: GitHub Actions**.
-3. Faça merge deste pull request na `main`.
-4. O workflow **Publicar no GitHub Pages** roda sozinho. No fim, o endereço fica em `https://lccoronel.github.io/bnc-trd-dash/`.
+1. **Source: Deploy from a branch**.
+2. **Branch: `main`**, pasta **`/ (root)`**, e **Save**.
 
-Também dá para disparar o workflow à mão na aba Actions, depois que ele estiver na `main`. Não é preciso para o fluxo normal.
+Cada push na `main` atualiza o site. O `.nojekyll` na raiz faz o Pages servir os arquivos como estão. Nada roda os testes sozinho: rode `node --test` antes de abrir o pull request e cole a saída no texto dele.
 
 A API tem de liberar CORS para a origem do Pages. O painel chama a API pelo navegador, só com GET, sem cookie e sem token. O token do bot (`BOT_REPORT_TOKEN`) não entra neste repositório.
 
