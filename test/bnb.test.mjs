@@ -110,3 +110,15 @@ test("o exemplo mostra saldo, reposição e taxas, e o caixa fecha", () => {
   assert.ok(Math.abs(c.bnbInvested - b.reserve) < 0.02);
   assert.ok(Math.abs(c.cash + c.invested - c.capital) < 0.02);
 });
+
+test("a venda de 30/12 reenviada pelo bot troca a linha antiga", () => {
+  const sale = { side: "sell", slice_id: "a-1", price: "513000", quantity: "0.00023", value_quote: "117.9", manual: true, executed_at: "2026-12-30T22:33:00Z" };
+  const item = (id, occurred, action, trade) => normalizeTimelineItem({ id, kind: "garimpo", occurred_at: occurred, mode: "live", symbol: "BTCBRL", data: { action, candle_open: occurred, trades: [trade] } });
+  const old = item("gar-old", "2026-12-30T22:33:00Z", "trade", { ...sale, pnl_quote: "-2.1" });
+  const fixed = item("gar-new", "2027-01-02T23:59:59Z", "hold", { ...sale, pnl_quote: "2.78", residue_quantity: "0.00000976", residue_cost_quote: "4.88" });
+  const rows = garimpoTrades([fixed, old]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].pnl, 2.78);
+  assert.equal(rows[0].residueCost, 4.88);
+  assert.equal(rows[0].day, "2026-12-30");
+});
