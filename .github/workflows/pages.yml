@@ -1,5 +1,5 @@
 # Publica o site estático no GitHub Pages.
-# Só roda quando a branch main recebe o código, ou manualmente na aba Actions.
+# Só roda quando a branch main recebe mudança nos arquivos do site, ou manualmente na aba Actions.
 # Este arquivo, sozinho, não liga o Pages nem publica o site.
 
 name: Publicar no GitHub Pages
@@ -7,6 +7,13 @@ name: Publicar no GitHub Pages
 on:
   push:
     branches: ["main"]
+    # Os mesmos arquivos que o passo "Preparar o site estático" copia.
+    paths:
+      - "index.html"
+      - ".nojekyll"
+      - "css/**"
+      - "js/**"
+      - ".github/workflows/pages.yml"
   workflow_dispatch:
 
 permissions:

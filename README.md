@@ -125,7 +125,7 @@ Todos os horários exibidos usam `America/Sao_Paulo`.
 
 O site publicado fica em `https://lccoronel.github.io/bnc-trd-dash/`.
 
-O arquivo `.github/workflows/pages.yml` sobe o site quando a `main` recebe o código. O Pages precisa usar GitHub Actions como origem:
+O arquivo `.github/workflows/pages.yml` sobe o site quando a `main` recebe mudança em `index.html`, `css/` ou `js/`. O Pages precisa usar GitHub Actions como origem:
 
 1. No repositório, abra **Settings → Pages**.
 2. Em **Build and deployment**, escolha **Source: GitHub Actions**.
