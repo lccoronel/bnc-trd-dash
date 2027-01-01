@@ -26,7 +26,7 @@ export const LIVE_ENDPOINTS = {
   timeline: "/api/v1/timeline",
 };
 
-export const SIGNAL_KINDS = ["regime", "news_brake", "cdi", "garimpo", "mare", "caixa", "garimpo_aviso", "farol", "farol_aviso"];
+export const SIGNAL_KINDS = ["regime", "news_brake", "cdi", "garimpo", "mare", "caixa", "garimpo_aviso", "farol", "farol_aviso", "bnb"];
 /** O Garimpo fica fora da linha do tempo padrão da API; o painel pede à parte. */
 export const GARIMPO_KIND = "garimpo";
 export const CAIXA_KIND = "caixa";
@@ -586,6 +586,9 @@ export function garimpoPocket(signal, price = null, now = new Date()) {
     fees: num(d.fees_quote) ?? 0,
     closedSlices: num(d.closed_slices) ?? 0,
     brakeWouldBlock: d.brake_would_block === true,
+    // O que não coube num lote nas vendas: fica à parte, fora do resultado, e sai na próxima venda.
+    residueQty: num(d.residue_quantity) ?? 0,
+    residueCost: num(d.residue_cost_quote) ?? 0,
     slices,
   };
 }
@@ -676,6 +679,8 @@ export function caixaState(signals) {
     garimpoInvested: num(d.garimpo_invested_quote) ?? 0,
     // Nulo no bot sem o Farol.
     farolInvested: num(d.farol_invested_quote),
+    // Reserva de BNB para as taxas: também sai do caixa. Nulo no bot sem ela.
+    bnbInvested: num(d.bnb_invested_quote),
     realized: num(d.realized_pnl_quote) ?? 0,
     cdi: num(d.cdi_total_quote) ?? 0,
     mareOrder: num(d.mare_order_quote),
@@ -781,6 +786,8 @@ export function garimpoTrades(items) {
         fee: num(raw?.fee_quote),
         pnl: side === "sell" ? num(raw?.pnl_quote) ?? 0 : null,
         heldDays: num(raw?.held_days),
+        residueQty: num(raw?.residue_quantity) ?? 0,
+        residueCost: num(raw?.residue_cost_quote) ?? 0,
       });
     }
   }

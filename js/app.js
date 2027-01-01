@@ -44,6 +44,7 @@ import {
   signalsFor,
   unrealized,
 } from "./live.js";
+import { BNB_BUY, BNB_KIND, BNB_MIN, bnbSizeRange, bnbState, bnbStatus, bnbTransactions, leftover, mareReturned } from "./bnb.js";
 import { FAROL_AVISO_KIND, FAROL_KIND, farolBuyCheck, farolCoins, farolMoney, farolSale, farolTrades, netPrice } from "./farol.js";
 import { sampleCandles, sampleLive } from "./sample-live.js";
 import { DEFAULT_TAB, TABS, buyingState, tabBadges, tabFromHash, tabFromKey } from "./tabs.js";
@@ -151,7 +152,18 @@ const els = {
   farolMoedas: $("#farol-moedas"),
   farolTransacoes: $("#farol-transacoes"),
   farolAvisos: $("#farol-avisos"),
+  bnbVazio: $("#bnb-vazio"),
+  bnbConteudo: $("#bnb-conteudo"),
+  bnbAviso: $("#bnb-aviso"),
+  bnbResumo: $("#bnb-resumo"),
+  bnbMin: $("#bnb-min"),
+  bnbBuy: $("#bnb-buy"),
+  bnbNota: $("#bnb-nota"),
+  bnbTransacoes: $("#bnb-transacoes"),
+  bnbTotal: $("#bnb-total"),
+  bnbMais: $("#bnb-mais"),
   valor: $("#valor-compra"),
+  valorRotulo: $("#valor-rotulo"),
   valorTitulo: $("#valor-titulo"),
   valorResumo: $("#valor-resumo"),
   valorCampo: $("#valor-campo"),
@@ -195,6 +207,8 @@ const state = {
   avisoTimeline: [], // avisos do Garimpo no Telegram: a API só manda quando pedido com kinds=garimpo_aviso
   farolTimeline: [], // sinais do Farol: pedidos com kinds=farol
   farolAvisoTimeline: [], // avisos do Farol: pedidos com kinds=farol_aviso
+  bnbTimeline: [], // sinais da reserva de BNB: pedidos com kinds=bnb
+  bnbCursor: { before: null, beforeId: "", done: true },
   cursor: { before: null, beforeId: "", done: true },
   freshIds: new Set(),
   error: null,
@@ -267,7 +281,8 @@ function boot() {
     renderSaleKey();
   });
   els.venda.addEventListener("close", closeSale);
-  for (const box of [els.mareValor, els.garimpoValor]) {
+  els.bnbMais.addEventListener("click", loadOlderBnb);
+  for (const box of [els.mareValor, els.garimpoValor, els.bnbMin, els.bnbBuy]) {
     box.addEventListener("click", (event) => {
       const button = event.target.closest("button[data-order-size]");
       if (button) openOrderSize(button.dataset.orderSize);
@@ -393,6 +408,7 @@ function renderTabBadges(open) {
     stale: ov.positions.filter((p) => p.stale).map((p) => p.symbol),
     brakes: activeBrakes().map((b) => b.symbol),
     frozen: currentFarol().filter((c) => c.frozen).map((c) => c.symbol),
+    bnb: bnbAlert(),
   });
   for (const [id, b] of Object.entries(badges)) {
     const badge = els.abas.querySelector(`[data-tab="${id}"] .tab-badge`);
@@ -476,6 +492,8 @@ function resetData() {
   state.avisoTimeline = [];
   state.farolTimeline = [];
   state.farolAvisoTimeline = [];
+  state.bnbTimeline = [];
+  state.bnbCursor = { before: null, beforeId: "", done: true };
   state.cursor = { before: null, beforeId: "", done: true };
   state.freshIds.clear();
   state.error = null;
@@ -543,9 +561,11 @@ function loadExample() {
   const sample = sampleLive(new Date());
   state.overview = { ...normalizeOverview(sample.overview), example: true };
   const items = sample.timeline.items.map(normalizeTimelineItem).filter(Boolean);
-  const apart = [GARIMPO_KIND, AVISO_KIND, FAROL_KIND, FAROL_AVISO_KIND];
+  const apart = [GARIMPO_KIND, AVISO_KIND, FAROL_KIND, FAROL_AVISO_KIND, BNB_KIND];
   state.timeline = items.filter((i) => !apart.includes(i.kind));
   state.farolTimeline = items.filter((i) => i.kind === FAROL_KIND);
+  state.bnbTimeline = items.filter((i) => i.kind === BNB_KIND);
+  state.bnbCursor = { before: null, beforeId: "", done: true };
   state.farolAvisoTimeline = items.filter((i) => i.kind === FAROL_AVISO_KIND);
   state.garimpoTimeline = items.filter((i) => i.kind === GARIMPO_KIND);
   state.avisoTimeline = items.filter((i) => i.kind === AVISO_KIND);
@@ -576,6 +596,54 @@ async function loadLive(signal) {
   if (!state.legacy) await loadGarimpo(signal);
   if (!state.legacy) await loadAvisos(signal);
   if (!state.legacy) await loadFarol(signal);
+  if (!state.legacy) await loadBnb(signal);
+}
+
+/** Até quantas páginas do histórico de BNB a primeira carga busca; o resto vem no botão. */
+const BNB_PAGES = 3;
+const BNB_MAX_ITEMS = 50_000;
+/** Sinal que o bot só conseguiu mandar depois chega com a hora antiga: cada busca volta um pouco no tempo. */
+const BNB_OVERLAP_MS = 60 * 60 * 1000;
+
+function bnbPage(opts) {
+  return fetchTimeline(state.apiBaseUrl, { readKey: readReadKey(), mode: state.overview.mode, kinds: [BNB_KIND], limit: 1000, ...opts });
+}
+
+/** Histórico de BNB, à parte da linha do tempo. API que não conhece o kind deixa a lista vazia. */
+async function loadBnb(signal) {
+  if (!state.overview.signals.some((s) => s.kind === BNB_KIND) && !state.bnbTimeline.length) return;
+  try {
+    const newest = newestTime(state.bnbTimeline);
+    if (newest) {
+      const got = await bnbPage({ after: new Date(newest.getTime() - BNB_OVERLAP_MS), signal });
+      state.bnbTimeline = mergeTimeline(state.bnbTimeline, got.items, BNB_MAX_ITEMS);
+      return;
+    }
+    state.bnbCursor = { before: null, beforeId: "", done: false };
+    for (let i = 0; i < BNB_PAGES && !state.bnbCursor.done; i++) await nextBnbPage(signal);
+  } catch (error) {
+    if (error?.name === "AbortError") throw error;
+  }
+}
+
+async function nextBnbPage(signal) {
+  const got = await bnbPage({ before: state.bnbCursor.before, beforeId: state.bnbCursor.beforeId, signal });
+  state.bnbTimeline = mergeTimeline(state.bnbTimeline, got.items, BNB_MAX_ITEMS);
+  state.bnbCursor = { before: got.nextBefore, beforeId: got.nextBeforeId, done: !got.nextBefore };
+}
+
+async function loadOlderBnb() {
+  if (state.bnbCursor.done || state.example || state.legacy) return;
+  els.bnbMais.disabled = true;
+  try {
+    await nextBnbPage();
+    renderBnb();
+  } catch (error) {
+    state.error = error;
+    renderNotices();
+  } finally {
+    els.bnbMais.disabled = false;
+  }
 }
 
 /** Até quantas páginas do histórico do Farol a primeira carga busca. */
@@ -748,6 +816,7 @@ function renderAll() {
   renderPairs();
   renderGarimpo();
   renderFarol();
+  renderBnb();
   renderChartTabs();
   renderPerformance();
   renderTimeline();
@@ -1202,6 +1271,9 @@ function pairCard(pair) {
     ]),
   );
 
+  const parked = leftoverBlock(leftover(sigs.mare?.data, price), q);
+  if (parked) blocks.push(parked);
+
   // CDI só aparece quando for rendimento de verdade. Hoje o bot só simula, então fica escondido.
   const cdi = sigs.cdi?.data;
   if (cdiIsReal(cdi)) blocks.push(
@@ -1386,6 +1458,8 @@ function pocketCard(p) {
       ]),
     );
   }
+  const parked = leftoverBlock(leftover({ residue_quantity: p.residueQty, residue_cost_quote: p.residueCost }, p.price), q);
+  if (parked) blocks.push(parked);
   blocks.push(
     el("div", { class: "pair-block" }, [
       p.shared
@@ -1426,7 +1500,7 @@ function renderFarol() {
   const realized = coins.reduce((s, c) => s + c.realized, 0);
   const closed = coins.reduce((s, c) => s + c.closed, 0);
   els.farolResumo.replaceChildren(
-    kpi("i-coins", "Em uso", formatMoney(money.used, q), "", `de ${formatMoney(money.total, q)} do Farol`, money.usedPct, "", "Quanto custou o que o Farol tem agora, contando a sobra de lote. O dinheiro sai do caixa comum na hora da compra."),
+    kpi("i-coins", "Em uso", formatMoney(money.used, q), "", `de ${formatMoney(money.total, q)} do Farol`, money.usedPct, "", "Quanto custou o que o Farol tem agora, contando o restinho de lote. O dinheiro sai do caixa comum na hora da compra."),
     kpi("i-entry", "Compras abertas", `${formatCount(open.length)} de ${formatCount(coins.length)}`, "", open.length ? "Uma por moeda" : "Nenhuma compra aberta"),
     kpi("i-wave", "Lucro líquido agora", priced.length ? formatMoney(pnl, q, { signed: true }) : "—", priced.length ? tone(pnl) : "", priced.length ? "Se vender tudo ao preço de agora" : "Sem compra aberta"),
     kpi("i-check", "Já vendido", formatMoney(realized, q, { signed: true }), tone(realized), closed ? `${formatCount(closed)} ${closed === 1 ? "compra fechada" : "compras fechadas"}` : "Nenhuma venda ainda", null, "", "Resultado das vendas do Farol desde o começo, já sem as taxas."),
@@ -1492,14 +1566,27 @@ function farolCard(c) {
       ]),
     );
   }
-  const residue = c.residueCost > 0 ? `Sobra de lote: ${formatMoney(c.residueCost, q)}, sem alvo nem stop, entra na próxima compra. ` : "";
+  const parked = leftoverBlock(leftover({ residue_quantity: c.residueQty, residue_cost_quote: c.residueCost }, c.price), q, "Sem alvo nem stop, entra na próxima compra desta moeda.");
+  if (parked) blocks.push(parked);
   blocks.push(
     el("div", { class: "pair-block" }, [
-      el("span", { class: "faint", title: c.residueCost > 0 ? "A Binance só vende múltiplos do lote. O que não coube na venda continua contado no dinheiro do Farol." : null },
-        `${residue}Lucro vendido ${formatMoney(c.realized, q, { signed: true })} · taxas ${formatMoney(c.fees, q)}${c.at ? ` · livro do bot de ${formatAgo(c.at)}` : ""}`),
+      el("span", { class: "faint" },
+        `Lucro vendido ${formatMoney(c.realized, q, { signed: true })} · taxas ${formatMoney(c.fees, q)}${c.at ? ` · livro do bot de ${formatAgo(c.at)}` : ""}`),
     ]),
   );
   return el("article", { class: "pair pocket", "data-symbol": c.symbol }, [head, el("div", { class: "pair-chips" }, chips), ...blocks]);
+}
+
+/**
+ * O restinho parado de um módulo numa moeda, separado do resultado. `where` diz
+ * quando ele sai.
+ */
+function leftoverBlock(r, q, where = "Sai junto na próxima venda desta moeda.") {
+  if (!r) return null;
+  return el("div", { class: "pair-block" }, [
+    el("div", { class: "pair-block-title" }, [svg("i-coins"), "Restinho parado", el("span", { class: "right" }, r.value != null ? formatMoney(r.value, q) : formatMoney(r.cost, q))]),
+    el("span", { class: "faint" }, `${formatQty(r.quantity)} que não coube num lote da Binance e custou ${formatMoney(r.cost, q)}. ${where} Não conta como perda.`),
+  ]);
 }
 
 /** Linhas da tabela do Farol; a compra ainda aberta mostra o lucro líquido de agora. */
@@ -1512,6 +1599,7 @@ function farolRows(trades, coins) {
       at: t.at, symbol: t.symbol, side: t.side, open: Boolean(c), price: t.price, qty: t.quantity, value: t.value,
       pnl: sell ? t.pnl : c?.pnl ?? null,
       pct: sell ? t.pct : c?.netPct ?? null,
+      leftQty: t.residueQty, leftCost: t.residueCost,
       detail: [sell ? `venda: ${FAROL_REASON[t.reason] || t.reason || "—"}` : "compra manual", t.fee != null ? `taxa ${formatMoney(t.fee, quoteOf(t.symbol))}` : ""].filter(Boolean).join(" · "),
     };
   });
@@ -1519,11 +1607,12 @@ function farolRows(trades, coins) {
 
 /* ---------- tabela de compras e vendas de cada módulo ---------- */
 
-const TX_HEAD = ["Data", "Par", "Tipo", "Preço", "Quantidade", "Valor", "Resultado", "Detalhe"];
+const TX_HEAD = ["Data", "Par", "Tipo", "Preço", "Quantidade", "Pagou ou voltou", "Resultado", "Detalhe"];
 
 /**
- * Uma linha por compra ou venda: quando, par, tipo, preço, quantidade, valor em
- * reais, resultado (na venda, ou a preço de hoje se ainda aberta) e detalhe.
+ * Uma linha por compra ou venda: quando, par, tipo, preço, quantidade, quanto a
+ * compra custou ou a venda devolveu em reais, resultado (na venda, ou a preço de
+ * hoje se ainda aberta) e detalhe. O restinho que não coube no lote vem à parte.
  */
 function transactionTable(rows, empty) {
   const head = el("thead", {}, el("tr", {}, TX_HEAD.map((h, i) => el("th", { scope: "col", class: i >= 3 && i <= 6 ? "num" : null }, h))));
@@ -1539,9 +1628,9 @@ function transactionTable(rows, empty) {
       el("td", {}, el("span", { class: `chip chip-side ${sell ? "chip-flat" : "chip-accent"}` }, sell ? "Venda" : r.open ? "Compra · aberta" : "Compra")),
       el("td", { class: "num" }, r.price != null ? formatQuotePrice(r.price) : "—"),
       el("td", { class: "num" }, formatQty(r.qty)),
-      el("td", { class: "num" }, r.value != null ? formatMoney(r.value, q) : "—"),
+      el("td", { class: "num" }, r.value == null ? "—" : sell ? el("strong", { title: "Quanto a venda devolveu em reais, já sem a taxa" }, formatMoney(r.value, q)) : formatMoney(r.value, q)),
       el("td", { class: "num" }, result),
-      el("td", { class: "faint" }, r.detail || ""),
+      el("td", { class: "faint" }, [r.detail || "", r.leftQty > 0 ? el("span", { class: "leftover" }, `restinho guardado: ${formatQty(r.leftQty)} ${assetOf(r.symbol)}, custou ${formatMoney(r.leftCost, q)}`) : null]),
     ]);
   });
   if (!body.length) body.push(el("tr", {}, el("td", { colspan: String(TX_HEAD.length), class: "faint" }, empty)));
@@ -1555,6 +1644,7 @@ function mareRows() {
     if (item.kind === "order" && String(item.record?.role || "").toLowerCase() === "entry" && item.record.clientOrderId) entries.set(item.record.clientOrderId, item.record);
   }
   const rows = [];
+  const bnbTxs = bnbTransactions(state.bnbTimeline);
   const used = new Set();
   for (const item of state.timeline) {
     if (item.kind !== "trade") continue;
@@ -1565,7 +1655,7 @@ function mareRows() {
     const dur = entry?.occurredAt && t.occurredAt ? formatDuration(t.occurredAt - entry.occurredAt) : "";
     rows.push({
       at: t.occurredAt, symbol: t.symbol, side: short ? "buy" : "sell", price: t.exitPrice, qty: t.quantity,
-      value: t.exitPrice != null && t.quantity != null ? t.exitPrice * t.quantity : null,
+      value: mareReturned(t, bnbTxs),
       pnl: t.pnlQuote, pct: t.pnlPercent,
       detail: [formatCloseReason(t.closeReason), dur && `ficou ${dur}`].filter((x) => x && x !== "—").join(" · "),
     });
@@ -1596,11 +1686,12 @@ function garimpoRows(trades, pockets) {
   return trades.map((t) => {
     const sell = t.side === "sell";
     const open = !sell ? openSlices.get(`${t.symbol}|${t.sliceId}`) : null;
-    const cost = sell && t.value != null && t.pnl != null ? t.value - t.pnl - (t.fee ?? 0) : null;
+    const cost = sell && t.value != null && t.pnl != null ? t.value - t.pnl : null;
     return {
       at: t.at, symbol: t.symbol, side: t.side, open: Boolean(open), price: t.price, qty: t.quantity, value: t.value,
       pnl: sell ? t.pnl : open?.gain ?? null,
       pct: sell ? (cost ? (t.pnl / cost) * 100 : null) : open?.gainPct ?? null,
+      leftQty: sell ? t.residueQty : 0, leftCost: sell ? t.residueCost : 0,
       detail: [
         sell && t.manual ? "venda manual" : sell ? "alvo de +100%" : t.manual ? "compra manual" : "",
         sell && t.heldDays != null ? `fatia ficou ${formatCount(t.heldDays)} dias` : "",
@@ -1612,9 +1703,41 @@ function garimpoRows(trades, pockets) {
 
 /* ---------- caixa comum dos módulos ---------- */
 
-const MODULE_NAMES = { mare: "Maré", garimpo: "Garimpo", farol: "Farol" };
+const MODULE_NAMES = { mare: "Maré", garimpo: "Garimpo", farol: "Farol", bnb: "Reserva" };
 /** Módulos com valor de compra que o painel troca. O Farol tem total fixo na configuração. */
-const SIZED_MODULES = ["mare", "garimpo"];
+const SIZED_MODULES = ["mare", "garimpo", BNB_MIN, BNB_BUY];
+
+/** Textos e limites da troca de valor de cada módulo. */
+function sizeSpec(module, c) {
+  if (module === BNB_MIN || module === BNB_BUY) {
+    const b = currentBnb();
+    const range = bnbSizeRange(module, b, travasState(state.overview?.signals)?.maxOrder ?? null);
+    const min = module === BNB_MIN;
+    return {
+      now: min ? b?.min : b?.buy,
+      range,
+      title: min ? "Quando repor o BNB" : "Trocar o valor de cada reposição de BNB",
+      label: min ? "Repor quando o BNB valer menos que, em reais" : "Novo valor de cada reposição, em reais",
+      summary: min
+        ? `Hoje o bot compra mais BNB quando o saldo vale menos de ${formatMoney(b?.min, "BRL")}.`
+        : `Hoje cada reposição de BNB é de ${formatMoney(b?.buy, "BRL")}. É compra com dinheiro real: sai do caixa do bot e conta no teto de compras do dia.`,
+      help: `De ${formatMoney(range.min, "BRL")} até ${formatMoney(range.max, "BRL")}, ${min ? "e menor que o valor de cada reposição" : "e maior que o valor que dispara a reposição"}.`,
+      done: (v) => (min ? `O bot passa a repor quando o BNB valer menos de ${v}.` : `Cada reposição de BNB passa a ser de ${v}.`),
+    };
+  }
+  const mare = module === "mare";
+  const what = mare ? "cada compra da Maré" : "cada fatia do Garimpo";
+  const now = mare ? c.mareOrder : c.garimpoSlice;
+  return {
+    now,
+    range: null,
+    title: `Trocar o valor de ${what}`,
+    label: "Novo valor de cada compra, em reais",
+    summary: `Hoje ${what} é de ${now != null ? formatMoney(now, "BRL") : "—"}. O valor novo vale das próximas compras em diante; o que já está aberto fica como está. Se o caixa não tiver o valor inteiro, a compra é pulada.`,
+    help: `De ${formatMoney(MIN_ORDER_QUOTE, "BRL")} até ${formatMoney(c.capital, "BRL")}, o valor do caixa comum.`,
+    done: (v) => `${mare ? "Cada compra nova da Maré" : "Cada fatia nova do Garimpo"} passa a ser de ${v}.`,
+  };
+}
 
 function currentCaixa() {
   const ov = state.overview;
@@ -1635,10 +1758,6 @@ function renderCaixa() {
     return;
   }
   const q = "BRL";
-  const sizeLine = (label, value, module, title) => [
-    el("span", { title }, [`${label}: `, el("strong", { class: "mono" }, value != null ? formatMoney(value, q) : "—")]),
-    el("button", { type: "button", class: "button button-ghost button-small", "data-order-size": module, disabled: state.example ? "" : null, title: state.example ? "Só funciona com a API de verdade." : null }, "Trocar valor"),
-  ];
   els.mareValor.replaceChildren(...sizeLine("Cada compra", c.mareOrder, "mare", "Valor fixo de cada compra nova da Maré. O que já está aberto fica como está."));
   els.garimpoValor.replaceChildren(...sizeLine("Cada fatia", c.garimpoSlice, "garimpo", "Valor fixo de cada fatia nova do Garimpo. O que já está aberto fica como está."));
   const live = state.overview?.mode === "live";
@@ -1652,6 +1771,7 @@ function renderCaixa() {
     parts.push("Nenhuma compra foi pulada por falta de caixa.");
   }
   parts.push(`Resultado que já voltou ao caixa: ${formatMoney(c.realized, q, { signed: true })}.`);
+  if (c.bnbInvested > 0) parts.push(`${formatMoney(c.bnbInvested, q)} do caixa estão em BNB, na reserva para as taxas.`);
   if (live && acct) {
     parts.push(`Na Binance há ${formatMoney(acct.free, acct.quote)} livres em reais${acct.total > acct.free + 0.005 ? ` (total estimado ${formatMoney(acct.total, acct.quote)})` : ""}; o bot só usa até ${formatMoney(c.capital, q)}.`);
     if (acct.locked > 0) parts.push(`Travado em ordens: ${formatMoney(acct.locked, acct.quote)}.`);
@@ -1665,18 +1785,97 @@ function renderCaixa() {
   els.caixaNota.textContent = parts.join(" ");
 }
 
+/** Valor de hoje e o botão que troca. */
+function sizeLine(label, value, module, title) {
+  return [
+    el("span", { title }, [`${label}: `, el("strong", { class: "mono" }, value != null ? formatMoney(value, "BRL") : "—")]),
+    el("button", { type: "button", class: "button button-ghost button-small", "data-order-size": module, disabled: state.example ? "" : null, title: state.example ? "Só funciona com a API de verdade." : null }, "Trocar valor"),
+  ];
+}
+
+/* ---------- BNB das taxas ---------- */
+
+function currentBnb() {
+  const ov = state.overview;
+  return ov && !state.legacy ? bnbState(ov.signals) : null;
+}
+
+/** O que pede atenção na aba do BNB, para a marca ao lado do nome. */
+function bnbAlert() {
+  const s = bnbStatus(currentBnb());
+  return s.id === "off" || s.id === "low" ? s.label : "";
+}
+
+const BNB_HEAD = ["Data", "Tipo", "Módulo", "Moeda", "Valor em reais", "BNB", "Detalhe"];
+const BNB_ROWS = 500;
+
+function renderBnb() {
+  const b = currentBnb();
+  els.bnbVazio.hidden = Boolean(b);
+  els.bnbConteudo.hidden = !b;
+  if (!b) {
+    els.bnbVazio.textContent = state.legacy ? "Este modo da API não mostra o BNB." : "O bot ainda não mandou o BNB. O saldo e as transações aparecem depois da atualização do bot real.";
+    return;
+  }
+  const q = "BRL";
+  const status = bnbStatus(b);
+  const step = "No app da Binance: perfil, Configurações, e ligue a opção de usar BNB para pagar taxas no spot (o nome pode mudar com a versão). O bot percebe sozinho.";
+  els.bnbAviso.replaceChildren(
+    ...(status.id === "off"
+      ? [notice("warn", "i-alert", "A taxa ainda não sai do BNB", `${b.burnWhy ? `${b.burnWhy.replace(/\.$/, "")}. ` : ""}${step} Enquanto isso o bot não compra BNB.`)]
+      : status.id === "unknown"
+        ? [notice("info", "i-info", "Taxa em BNB ainda não confirmada", "A chave do bot não deixou ler esta opção na Binance. O bot confirma pela taxa da próxima ordem.")]
+        : []),
+  );
+  const txs = bnbTransactions(state.bnbTimeline);
+  const topups = txs.filter((t) => t.type === "topup").length;
+  els.bnbResumo.replaceChildren(
+    kpi("i-coins", "Saldo de BNB", b.balanceQuote != null ? formatMoney(b.balanceQuote, q) : "—", "", b.balance != null ? `${formatQty(b.balance)} BNB${b.checkedAt ? ` · lido ${formatAgo(b.checkedAt)}` : ""}` : "Sem leitura da conta ainda", null, "", "Todo o BNB livre na sua conta spot, pelo preço de agora."),
+    kpi("i-shield", "Reserva do bot", formatMoney(b.reserve, q), "", "Parte do caixa que está em BNB", null, "", "Quanto do caixa do bot está em BNB. Volta ao caixa conforme as taxas são pagas. BNB que já era seu não entra aqui."),
+    kpi("i-check", "Taxas pagas em BNB", formatMoney(b.feesQuote, q), "", `${formatQty(b.feesBnb)} BNB desde o começo`),
+    kpi("i-entry", "Reposições", formatMoney(b.topupsQuote, q), "", `${formatCount(b.topupsToday)}${b.maxTopups != null ? ` de ${formatCount(b.maxTopups)}` : ""} hoje`, null, "", "Compras de BNB feitas pelo bot desde o começo."),
+    kpi("i-pulse", "Situação", el("span", { class: `chip ${status.tone ? `chip-${status.tone}` : ""}` }, status.label), "with-chip", b.enabled ? "Reposição automática ligada" : "O bot só registra as taxas"),
+  );
+  els.bnbMin.replaceChildren(...sizeLine("Repõe abaixo de", b.min, BNB_MIN, "Quando o BNB livre vale menos que isto, o bot compra mais."));
+  els.bnbBuy.replaceChildren(...sizeLine("Cada reposição", b.buy, BNB_BUY, "Quanto o bot compra de BNB de cada vez."));
+  els.bnbNota.textContent = `A reposição é uma compra com dinheiro real: sai do caixa do bot e conta no teto de compras do dia.${b.enabled ? "" : " Hoje ela está desligada na configuração do bot."}${b.note ? ` Última nota do bot: ${b.note.replace(/\.$/, "")}.` : ""}`;
+
+  const head = el("thead", {}, el("tr", {}, BNB_HEAD.map((h, i) => el("th", { scope: "col", class: i === 4 || i === 5 ? "num" : null }, h))));
+  const body = txs.slice(0, BNB_ROWS).map((t) => {
+    const topup = t.type === "topup";
+    const detail = topup
+      ? t.price != null ? `BNB a ${formatQuotePrice(t.price)}` : ""
+      : `${t.side === "sell" ? "venda" : "compra"}${t.order != null ? ` de ${formatMoney(t.order, q)}` : ""}${t.estimated ? " · valor estimado" : ""}`;
+    return el("tr", {}, [
+      el("td", { class: "mono" }, t.at ? formatWhen(t.at) : "—"),
+      el("td", {}, el("span", { class: `chip chip-side ${topup ? "chip-accent" : "chip-flat"}` }, topup ? "Reposição" : "Taxa")),
+      el("td", {}, MODULE_NAMES[t.module] || t.module || "—"),
+      el("td", {}, topup ? "BNB" : t.coin || "—"),
+      el("td", { class: "num" }, t.value == null ? "—" : !topup && t.value > 0 && t.value < 0.005 ? "menos de R$ 0,01" : formatMoney(t.value, q)),
+      el("td", { class: "num" }, t.quantity != null ? `${topup ? "+" : "−"}${formatQty(t.quantity)}` : "—"),
+      el("td", { class: "faint" }, detail),
+    ]);
+  });
+  if (!body.length) body.push(el("tr", {}, el("td", { colspan: String(BNB_HEAD.length), class: "faint" }, "Nenhuma transação de BNB ainda.")));
+  els.bnbTransacoes.replaceChildren(el("div", { class: "table-wrap tx-wrap" }, el("table", { class: "trades tx tx-bnb" }, [head, el("tbody", {}, body)])));
+  const more = state.bnbCursor.done ? "" : " Há mais antigas na API.";
+  els.bnbTotal.textContent = txs.length ? `${formatCount(topups)} ${topups === 1 ? "reposição" : "reposições"} e ${formatCount(txs.length - topups)} ${txs.length - topups === 1 ? "taxa" : "taxas"} carregadas${txs.length > BNB_ROWS ? `, mostrando as ${BNB_ROWS} mais novas` : ""}.${more}` : more.trim();
+  els.bnbMais.hidden = state.bnbCursor.done;
+}
+
 function openOrderSize(module) {
   const c = currentCaixa();
   if (!c || !SIZED_MODULES.includes(module)) return;
   const mode = c.mode || state.overview?.mode || "dry_run";
-  const now = module === "mare" ? c.mareOrder : c.garimpoSlice;
+  const spec = sizeSpec(module, c);
+  const now = spec.now;
   if (state.size?.module !== module || state.size?.done) {
     state.size = { id: newCommandId(), module, value: null, mode, sent: false, done: false, controller: null };
   }
-  const what = module === "mare" ? "cada compra da Maré" : "cada fatia do Garimpo";
-  els.valorTitulo.textContent = `Trocar o valor de ${what}`;
-  els.valorResumo.textContent = `Hoje ${what} é de ${now != null ? formatMoney(now, "BRL") : "—"}. O valor novo vale das próximas compras em diante; o que já está aberto fica como está. Se o caixa não tiver o valor inteiro, a compra é pulada.`;
-  els.valorAjuda.textContent = `De ${formatMoney(MIN_ORDER_QUOTE, "BRL")} até ${formatMoney(c.capital, "BRL")}, o valor do caixa comum.`;
+  els.valorTitulo.textContent = spec.title;
+  els.valorRotulo.textContent = spec.label;
+  els.valorResumo.textContent = spec.summary;
+  els.valorAjuda.textContent = spec.help;
   els.valorCampo.value = state.size.value != null ? String(state.size.value).replace(".", ",") : now != null ? String(now).replace(".", ",") : "";
   els.valorConfirmar.disabled = state.example;
   els.valorFechar.textContent = "Cancelar";
@@ -1698,7 +1897,7 @@ async function confirmOrderSize() {
   const c = currentCaixa();
   if (!size || size.done || state.example || !c) return;
   setSizeError("");
-  const checked = checkOrderSize(els.valorCampo.value, c.capital);
+  const checked = checkOrderSize(els.valorCampo.value, c.capital, sizeSpec(size.module, c).range);
   if (checked.error) {
     setSizeError(checked.error);
     els.valorCampo.focus();
@@ -1751,8 +1950,7 @@ function finishOrderSize(size, command) {
   size.done = true;
   els.valorFechar.textContent = "Fechar";
   if (command.status === "done") {
-    const what = size.module === "mare" ? "Cada compra nova da Maré" : "Cada fatia nova do Garimpo";
-    els.valorEstado.textContent = `Pronto. ${what} passa a ser de ${formatMoney(command.result?.value ?? size.value, "BRL")}.`;
+    els.valorEstado.textContent = `Pronto. ${sizeSpec(size.module, currentCaixa() || {}).done(formatMoney(command.result?.value ?? size.value, "BRL"))}`;
   } else {
     els.valorEstado.textContent = commandStatusText(command);
   }
@@ -2074,7 +2272,7 @@ function finishSale(sale, command) {
   } else if (command.status === "done" && r && sale.kind === FAROL_SELL) {
     els.vendaEstado.textContent = `Vendido a ${formatQuotePrice(r.price)}. Entraram ${formatMoney(r.value, q)} no caixa, com lucro líquido de ${formatMoney(r.pnl, q, { signed: true })}.`;
   } else if (command.status === "done" && r && sale.kind === MARE_SELL) {
-    els.vendaEstado.textContent = `Posição vendida a ${formatQuotePrice(r.price)}, no valor de ${formatMoney(r.value, q)}, com resultado de ${formatMoney(r.pnl, q, { signed: true })}. A Maré agora espera um fechamento abaixo da faixa antes de comprar ${sale.symbol} de novo.`;
+    els.vendaEstado.textContent = `Posição vendida a ${formatQuotePrice(r.price)}. Entraram ${formatMoney(r.value, q)} no caixa, com resultado de ${formatMoney(r.pnl, q, { signed: true })}. A Maré agora espera um fechamento abaixo da faixa antes de comprar ${sale.symbol} de novo.`;
   } else if (command.status === "done" && r) {
     els.vendaEstado.textContent = `Fatia vendida a ${formatQuotePrice(r.price)}. Entraram ${formatMoney(r.value, q)} no caixa, com resultado de ${formatMoney(r.pnl, q, { signed: true })}.`;
   } else {
@@ -2192,6 +2390,7 @@ function lastTradeBlock({ trade, entry }, q) {
     [short ? "Recomprou a" : "Vendeu a", formatQuotePrice(trade.exitPrice)],
     ["Stop", entry?.stopPrice != null ? formatQuotePrice(entry.stopPrice) : "—"],
     ["Quantidade", formatQty(trade.quantity)],
+    ["Voltou em reais", short ? "—" : formatMoney(mareReturned(trade, bnbTransactions(state.bnbTimeline)), q)],
     [short ? "Vendeu em" : "Comprou em", entry?.occurredAt ? formatWhen(entry.occurredAt) : "—"],
     [short ? "Recomprou em" : "Vendeu em", trade.occurredAt ? formatWhen(trade.occurredAt) : "—"],
   ];
@@ -2513,6 +2712,7 @@ function renderTable() {
   });
   for (const b of els.tabela.querySelectorAll("th button")) b.dataset.dir = b.dataset.sort === key ? dir : "";
 
+  const bnbTxs = bnbTransactions(state.bnbTimeline);
   const body = rows.slice(0, 500).map((r) => {
     const q = quoteOf(r.symbol);
     return el("tr", {}, [
@@ -2521,13 +2721,14 @@ function renderTable() {
       el("td", {}, r.positionSide === "short" ? "Vendido" : "Comprado"),
       el("td", { class: "num" }, formatQuotePrice(r.entryPrice)),
       el("td", { class: "num" }, formatQuotePrice(r.exitPrice)),
+      el("td", { class: "num" }, r.positionSide === "short" ? "—" : formatMoney(mareReturned(r, bnbTxs), q)),
       el("td", { class: `num ${tone(r.pnlQuote)}` }, formatMoney(r.pnlQuote, q, { signed: true })),
       el("td", { class: `num ${tone(r.pnlPercent)}` }, formatSignedPercent(r.pnlPercent)),
       el("td", {}, formatCloseReason(r.closeReason)),
       el("td", { class: "num" }, r.duration != null ? formatDuration(r.duration) || "—" : "—"),
     ]);
   });
-  if (!body.length) body.push(el("tr", {}, el("td", { colspan: "9", class: "faint" }, "Nenhum trade fechado.")));
+  if (!body.length) body.push(el("tr", {}, el("td", { colspan: "10", class: "faint" }, "Nenhum trade fechado.")));
   els.tabela.querySelector("tbody").replaceChildren(...body);
   const more = state.cursor.done ? "" : " Há trades mais antigos: use Carregar mais antigos aqui embaixo.";
   els.notaTabela.textContent = `${rows.length} trades${rows.length > 500 ? ", mostrando os 500 primeiros da ordem escolhida" : ""}. Resultado com a estimativa de taxa quando o bot a inclui.${more}`;

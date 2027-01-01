@@ -57,6 +57,8 @@ Em detalhe:
 - **Avisos do Garimpo:** logo abaixo das compras e vendas, a lista do que o bot mandou no Telegram (sinal `garimpo_aviso`, pedido à API com `kinds=garimpo_aviso`): quedas desde a venda, altas das fatias, compras e vendas, o resumo da manhã e o resultado dos botões, com a visão da IA local (comprar, esperar, vender ou segurar) e como foi entregue (Telegram, guardado para a manhã ou só no log). Com a API antiga, a lista fica vazia. Os da Maré perto da linha de compra ficam na aba da Maré.
 - **Farol:** o módulo de compras curtas (BTC, ETH e SOL, uma compra por moeda). Até o bot mandar o sinal `farol`, a aba diz que está aguardando. Mostra quanto dos R$ 200 está em uso (com a barra e contando a sobra de lote das vendas), as compras abertas, o lucro líquido agora e o já vendido. Cada moeda tem um cartão com o preço de compra, o lucro líquido de taxas ao preço de agora, o próximo aviso, o alvo e o stop; sem compra, o pico, a queda desde ele e o próximo aviso de queda. Vêm marcadas a tendência de baixa e a moeda parada (ordem sem resposta da Binance). Embaixo, a tabela de compras e vendas (`kinds=farol`) e os avisos do Telegram (`kinds=farol_aviso`), pedidos à parte da linha do tempo.
 - **Gráfico de preço** (5 min, 1 h, 4 h e 1 dia) com a média longa do plano (BTC e ETH 100 dias, SOL 200 dias), a banda de compra e venda, entradas e saídas marcadas, e linhas de entrada e stop da posição aberta. No diário a média e a banda são linhas; nos intervalos menores aparecem como linhas fixas do último fechamento diário. Um sinal `regime` com `strategy_ma_period` ou `band_pct` troca o período e a banda.
+- **BNB:** a aba das taxas. Mostra o saldo de BNB da conta em reais, quanto do caixa do bot está nessa reserva, as taxas pagas e as reposições desde o começo, e se a taxa está mesmo saindo do BNB. A tabela traz cada transação (`kinds=bnb`): a reposição e a taxa de cada ordem, com módulo, moeda, data e valor em reais. **Carregar mais antigas** busca o resto do histórico. Se a opção estiver desligada na Binance, a aba avisa e diz o passo no app.
+- **Quanto a venda devolveu:** nas tabelas dos três módulos, a coluna **Pagou ou voltou** mostra os reais que a venda trouxe, já sem a taxa. O **restinho parado** (o que não coube num lote da Binance) aparece separado, no detalhe da venda e no cartão da moeda, e não entra no resultado. Vendas antigas ficam como o bot gravou na época.
 - **Resultado acumulado** e **resultado por dia**, **por motivo de saída** e **por par**.
 - **Tabela de trades** ordenável por data, par, resultado, percentual e duração, com filtro por par.
 
@@ -65,6 +67,8 @@ As velas vêm da API pública da Binance, sem login. Nos futuros, se `fapi.binan
 ## Trocar o valor de cada compra
 
 No alto das abas da Maré (**Cada compra**) e do Garimpo (**Cada fatia**) há um botão **Trocar valor**. Ele abre uma janela para digitar o valor novo, em reais (de R$ 10 até o valor do caixa), e deixa um pedido `order_size` na API com a mesma chave do painel do Vender agora. O bot troca o valor em até 15 segundos: vale das próximas compras em diante, e o que já está aberto fica como está. Se o caixa não tiver o valor inteiro na hora de uma compra, ela é pulada e aparece na nota do caixa, no Resumo.
+
+Na aba BNB há dois botões iguais: **Repõe abaixo de** (R$ 1 a R$ 100, menor que a reposição) e **Cada reposição** (R$ 10 a R$ 200, dentro do teto por ordem). A reposição é compra real: sai do caixa do bot e conta no teto de compras do dia.
 
 ## Vender agora uma fatia do Garimpo
 

@@ -26,10 +26,10 @@ describe("abas: endereço e teclado", () => {
 
   test("setas dão a volta e Home e End vão às pontas", () => {
     assert.equal(tabFromKey("resumo", "ArrowRight"), "mare");
-    assert.equal(tabFromKey("farol", "ArrowRight"), "resumo");
-    assert.equal(tabFromKey("resumo", "ArrowLeft"), "farol");
+    assert.equal(tabFromKey("bnb", "ArrowRight"), "resumo");
+    assert.equal(tabFromKey("resumo", "ArrowLeft"), "bnb");
     assert.equal(tabFromKey("garimpo", "Home"), "resumo");
-    assert.equal(tabFromKey("mare", "End"), "farol");
+    assert.equal(tabFromKey("mare", "End"), "bnb");
     assert.equal(tabFromKey("mare", "a"), null);
   });
 });
@@ -94,6 +94,7 @@ describe("cada módulo na sua aba", () => {
       mare: ["mare-valor", "mare-resumo", "pares", "mare-transacoes", "grafico-curva", "grafico-dias", "motivos", "por-par", "tabela-trades", "mais-linha", "mare-avisos"],
       garimpo: ["garimpo-valor", "garimpo-resumo", "garimpo-bolsos", "garimpo-transacoes", "garimpo-avisos"],
       farol: ["farol-resumo", "farol-moedas", "farol-transacoes", "farol-avisos"],
+      bnb: ["bnb-resumo", "bnb-min", "bnb-buy", "bnb-transacoes", "bnb-mais"],
     };
     for (const [tab, ids] of Object.entries(where)) {
       for (const id of ids) {

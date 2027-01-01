@@ -1,5 +1,5 @@
 /**
- * Abas do painel: Resumo (os três módulos juntos), Maré, Garimpo e Farol.
+ * Abas do painel: Resumo (os três módulos juntos), Maré, Garimpo, Farol e BNB (as taxas).
  * Só contas e escolhas aqui; o HTML fica em app.js.
  */
 export const TABS = [
@@ -7,6 +7,7 @@ export const TABS = [
   { id: "mare", label: "Maré" },
   { id: "garimpo", label: "Garimpo" },
   { id: "farol", label: "Farol" },
+  { id: "bnb", label: "BNB" },
 ];
 export const DEFAULT_TAB = "resumo";
 
@@ -31,7 +32,7 @@ export function tabFromKey(current, key) {
  * O que cada aba mostra ao lado do nome: quantas compras abertas o módulo tem e,
  * se algo pede atenção, o motivo. Assim um problema num módulo aparece em qualquer aba.
  */
-export function tabBadges({ open = {}, stale = [], brakes = [], frozen = [] } = {}) {
+export function tabBadges({ open = {}, stale = [], brakes = [], frozen = [], bnb = "" } = {}) {
   const mare = [];
   if (stale.length) mare.push(`posição que talvez não exista mais: ${stale.join(", ")}`);
   if (brakes.length) mare.push(`freio de notícias: ${brakes.join(", ")}`);
@@ -39,6 +40,7 @@ export function tabBadges({ open = {}, stale = [], brakes = [], frozen = [] } = 
     mare: { count: open.mare || 0, alert: mare.join("; ") },
     garimpo: { count: open.garimpo || 0, alert: "" },
     farol: { count: open.farol || 0, alert: frozen.length ? `moeda parada: ${frozen.join(", ")}` : "" },
+    bnb: { count: 0, alert: bnb },
   };
 }
 

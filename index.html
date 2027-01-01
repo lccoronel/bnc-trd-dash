@@ -69,6 +69,7 @@
           <button type="button" role="tab" id="aba-mare" data-tab="mare" aria-controls="painel-mare" aria-selected="false" tabindex="-1">Maré<span class="tab-badge" hidden></span></button>
           <button type="button" role="tab" id="aba-garimpo" data-tab="garimpo" aria-controls="painel-garimpo" aria-selected="false" tabindex="-1">Garimpo<span class="tab-badge" hidden></span></button>
           <button type="button" role="tab" id="aba-farol" data-tab="farol" aria-controls="painel-farol" aria-selected="false" tabindex="-1">Farol<span class="tab-badge" hidden></span></button>
+          <button type="button" role="tab" id="aba-bnb" data-tab="bnb" aria-controls="painel-bnb" aria-selected="false" tabindex="-1">BNB<span class="tab-badge" hidden></span></button>
         </div>
       </div>
     </header>
@@ -164,6 +165,7 @@
                   <th scope="col">Lado</th>
                   <th scope="col" class="num">Entrada</th>
                   <th scope="col" class="num">Saída</th>
+                  <th scope="col" class="num" title="Quanto a venda devolveu em reais, já sem a taxa">Voltou</th>
                   <th scope="col" class="num"><button type="button" data-sort="pnl">Resultado</button></th>
                   <th scope="col" class="num"><button type="button" data-sort="pct">%</button></th>
                   <th scope="col">Motivo</th>
@@ -233,6 +235,34 @@
         </section>
       </div>
 
+      <div class="panel" id="painel-bnb" role="tabpanel" aria-labelledby="aba-bnb" hidden>
+        <section class="section" aria-labelledby="titulo-bnb" id="secao-bnb">
+          <div class="section-head">
+            <h2 id="titulo-bnb">BNB das taxas</h2>
+            <p class="hint">Com BNB na conta, a Binance tira a taxa dele, 25% mais barata, e a moeda comprada fica inteira. O bot confere o saldo a cada 5 minutos e repõe quando está acabando.</p>
+          </div>
+          <p class="waiting" id="bnb-vazio">O bot ainda não mandou o BNB.</p>
+          <div id="bnb-conteudo" hidden>
+            <div id="bnb-aviso" class="notices"></div>
+            <div class="kpis module-kpis" id="bnb-resumo" aria-label="Resumo do BNB"></div>
+            <div class="bnb-sizes">
+              <p class="size-line" id="bnb-min"></p>
+              <p class="size-line" id="bnb-buy"></p>
+            </div>
+            <p class="hint" id="bnb-nota"></p>
+            <div class="section-head sub">
+              <h3>Transações de BNB</h3>
+              <p class="hint">Cada reposição e a taxa paga em cada ordem. Mais novas primeiro.</p>
+            </div>
+            <div id="bnb-transacoes"></div>
+            <p class="hint" id="bnb-total"></p>
+            <div class="row-actions">
+              <button type="button" class="button button-ghost" id="bnb-mais" hidden>Carregar mais antigas</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
       <details class="section card" id="conexao">
         <summary>Conexão com a API</summary>
         <form id="form-api" class="stack">
@@ -286,7 +316,7 @@
       <form method="dialog" id="form-valor" class="stack">
         <h2 id="valor-titulo">Trocar o valor de cada compra</h2>
         <p id="valor-resumo" class="hint"></p>
-        <label for="valor-campo">Novo valor de cada compra, em reais</label>
+        <label for="valor-campo" id="valor-rotulo">Novo valor de cada compra, em reais</label>
         <input id="valor-campo" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-describedby="valor-ajuda" />
         <p class="hint" id="valor-ajuda"></p>
         <div id="valor-chave-campo" class="stack">
